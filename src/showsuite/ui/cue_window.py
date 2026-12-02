@@ -472,7 +472,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(tabs)
         groups = {"Generali": ["min_go_time", "key_up", "panic_duration", "auto_number", "auto_number_increment",
                                "auto_load_default", "lock_playhead_to_selection", "start_cue_on_open",
-                               "prompt_cue_on_close", "copy_media", "autosave_seconds", "always_audition",
+                               "prompt_cue_on_close", "copy_media", "autosave_seconds", "backup_auto", "backup_before_save",
+                               "backup_rotate", "open_cue_number", "close_cue_number", "always_audition",
                                "max_volume", "min_volume", "display_size"],
                   "OSC": ["osc_access", "osc_port", "osc_reply_port", "osc_plain_port"],
                   "MIDI / MSC": ["midi_channel", "use_msc", "msc_device_id", "use_musical_midi"]}
@@ -575,6 +576,10 @@ class CueWindow(QMainWindow):
         self._build_menu()
         from .cue_tools_menu import ToolsMenu
         self.tools_menu = ToolsMenu(self)
+        from ..cue.housekeeping import AutoSaver
+        self.autosaver = AutoSaver(self.workspace)
+        self._held_keys: set = set()
+        self.apply_display_size()
         self.timer = QTimer(self)
         self.timer.setInterval(40)
         self.timer.timeout.connect(self._tick)
@@ -740,6 +745,7 @@ class CueWindow(QMainWindow):
     # --- aggiornamento periodico ---
     def _tick(self) -> None:
         self.runtime.update()
+        self.autosaver.tick(self.runtime.clock.now())
         self.services.tick()
         self.paint_states()
         if self.inspector.timeline_editor.isVisible() == True:
@@ -749,7 +755,39 @@ class CueWindow(QMainWindow):
         self.services.start()
         self.timer.start()
 
+    def run_open_cue(self) -> bool:
+        """Avvia il cue "quando il workspace si apre" se impostato."""
+        settings = self.workspace.settings
+        cue = self.workspace.find_by_number(settings.get("open_cue_number", ""))
+        if settings.get("start_cue_on_open", False) == True and cue is not None:
+            self.runtime.start_cue(cue, origin="go")
+            return True
+        return False
+
+    def confirm_close_cue(self) -> bool:
+        """Prima della chiusura: chiede se avviare il cue impostato. Ritorna False se l'utente annulla la chiusura."""
+        settings = self.workspace.settings
+        cue = self.workspace.find_by_number(settings.get("close_cue_number", ""))
+        if settings.get("prompt_cue_on_close", False) == False or cue is None:
+            return True
+        answer = QMessageBox.question(self, "Chiusura", "Avviare il cue %s prima di chiudere?" % cue.number,
+                                      QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        if answer == QMessageBox.Cancel:
+            return False
+        if answer == QMessageBox.Yes:
+            self.runtime.start_cue(cue, origin="go")
+        return True
+
+    def apply_display_size(self) -> None:
+        sizes = {"small": 9, "medium": 11, "large": 16}
+        font = self.tree.font()
+        font.setPointSize(sizes.get(self.workspace.settings.get("display_size", "medium"), 11))
+        self.tree.setFont(font)
+
     def closeEvent(self, event) -> None:
+        if self.confirm_close_cue() == False:
+            event.ignore()
+            return
         if hasattr(self, "timer") == True:
             self.timer.stop()
         if hasattr(self, "services") == True:
@@ -758,6 +796,12 @@ class CueWindow(QMainWindow):
 
     def keyPressEvent(self, event) -> None:
         sequence = QKeySequence(event.keyCombination()).toString()
+        if self.workspace.settings.get("key_up", False) == True and sequence == "Space":
+            # "Require key up before re-arming GO": un secondo Space senza rilascio è ignorato.
+            if "Space" in self._held_keys:
+                event.accept()
+                return
+            self._held_keys.add("Space")
         if event.isAutoRepeat() == False and self.services.triggers.key_event(sequence, True):
             event.accept()
             return
@@ -765,6 +809,7 @@ class CueWindow(QMainWindow):
 
     def keyReleaseEvent(self, event) -> None:
         if event.isAutoRepeat() == False:
+            self._held_keys.discard(QKeySequence(event.keyCombination()).toString())
             self.services.triggers.key_event(QKeySequence(event.keyCombination()).toString(), False)
         super().keyReleaseEvent(event)
 
@@ -949,6 +994,7 @@ class CueWindow(QMainWindow):
         dialog = SettingsDialog(self.workspace, self)
         if dialog.exec() == QDialog.Accepted:
             dialog.apply()
+            self.apply_display_size()
             if self.services.osc_from_workspace == True:
                 self.services.restart_osc()
                 for message in self.services.errors:
@@ -1089,7 +1135,17 @@ class CueWindow(QMainWindow):
                 return
             if path.endswith(".showcue") == False:
                 path = path + ".showcue"
+        from ..cue import housekeeping
+        settings = self.workspace.settings
+        if settings.get("backup_before_save", True) == True:
+            housekeeping.backup_existing_file(path)
+        if settings.get("copy_media", False) == True:
+            self.workspace.path = path
+            housekeeping.copy_media_files(self.workspace)
         self.workspace.save(path)
+        if settings.get("backup_rotate", True) == True:
+            housekeeping.rotate_backups(path)
+        self.autosaver.dirty_since = None
 
     def _replace_workspace(self, workspace: Workspace) -> None:
         self.runtime.hard_stop_all()
@@ -1101,6 +1157,9 @@ class CueWindow(QMainWindow):
         self.cart_view.runtime = self.runtime
         self.inspector.workspace = workspace
         self.inspector.load(None)
+        from ..cue.housekeeping import AutoSaver
+        self.autosaver = AutoSaver(workspace)
+        self.apply_display_size()
         self.refresh_tabs()
         self.refresh_tree()
 
@@ -1133,6 +1192,7 @@ def main() -> int:
             options["light_bridge"] = _local_light_bridge(sys.argv[light_index + 1])
     window = CueWindow(services_options=options)
     window.start_updates()
+    window.run_open_cue()
     for message in window.services.errors:
         window.status_label.setText(message)
     window.show()

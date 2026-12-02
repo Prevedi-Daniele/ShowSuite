@@ -52,6 +52,18 @@ Carica a tempo (anche negativo), elimina numeri, vai ai target, registra sequenz
 evidenzia cue correlati, mescola Playlist, apri/mostra file target, cerca e ricollega file mancanti (solo corrispondenze uniche per nome),
 incolla livelli audio e forma del fade, imposta livelli dal target, Revert del Fade; Find con ricerca nel contenuto e Seleziona trovati.
 
+## Impostazioni del workspace (2.2): verifica
+Trovato durante l'audit: le impostazioni `start_cue_on_open`, `prompt_cue_on_close`, `copy_media`, `autosave_seconds`, `display_size` e `key_up`
+si potevano modificare nella finestra ma NON avevano alcun effetto. Ora lo hanno (`cue/housekeeping.py`, `ui/cue_window.py`):
+- Backup: prima del salvataggio, automatico dopo `autosave_seconds` (approssimato: conta dalla prima modifica non salvata, non dall'ultima),
+  uno al minuto, rotazione 20/ora + 1 per ora + 1 per giorno. Si salvano solo dopo un primo salvataggio manuale, come in QLab.
+- Copia dei media nella cartella `<progetto> media/audio|video` al salvataggio (riusa file identici, rinomina se diversi). In QLab la copia
+  avviene appena si imposta il file target; qui al salvataggio.
+- Cue all'apertura (all'avvio da `main`, non su "Apri") e prima della chiusura (con richiesta); dimensione delle righe (piccola/media/grande);
+  "key up" per il tasto GO (Space).
+Ancora mancanti in 2.2: importa/esporta impostazioni, ordinamento di Active Cues, dimensione dei pulsanti Cart, scorciatoie modificabili
+da interfaccia (esistono nei dati ma non c'è l'editor), "Reveal Backups Folder", e il tasto ⌃⌥ per saltare il cue di apertura.
+
 ## Approssimato
 - Warp video prospettico a 4 angoli, non mesh.
 - Testo con font OpenCV semplice, senza font reali né formattazione per range.
