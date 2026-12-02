@@ -56,3 +56,24 @@ def test_cue_window_seleziona_trovato():
     window.tool_windows["find"].query.setText("musica")
     window.select_cue_by_id(second.unique_id)
     assert window.selected_cues() == [second]
+
+
+def test_find_contenuto_e_seleziona_trovati():
+    from PySide6.QtWidgets import QApplication
+    from showsuite.ui.cue_window import CueWindow
+    QApplication.instance() or QApplication([])
+    workspace, first, second = make_workspace()
+    script = workspace.new_cue("script")
+    script.params["script_source"] = "print('Ciao')"
+    text = workspace.new_cue("text")
+    text.params["text"] = "Ciao mondo"
+    script.name = "S"
+    text.name = "T"
+    assert find_cues(workspace, "ciao", ("name",)) == []
+    assert find_cues(workspace, "ciao", ("content",)) == [script, text]
+    window = CueWindow(workspace)
+    window.open_find()
+    find = window.tool_windows["find"]
+    find.query.setText("ciao")
+    find.select_found()
+    assert window.selected_cues() == [script, text]

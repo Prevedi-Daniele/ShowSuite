@@ -573,6 +573,8 @@ class CueWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, dock)
         self._build_toolbar()
         self._build_menu()
+        from .cue_tools_menu import ToolsMenu
+        self.tools_menu = ToolsMenu(self)
         self.timer = QTimer(self)
         self.timer.setInterval(40)
         self.timer.timeout.connect(self._tick)
@@ -585,9 +587,9 @@ class CueWindow(QMainWindow):
         bar.setMovable(False)
         self.addToolBar(bar)
         self.go_action = QAction("GO", self)
-        self.go_action.triggered.connect(lambda: self.runtime.go())
+        self.go_action.triggered.connect(lambda: self.runtime.go(audition=self.workspace.settings.get("always_audition", False) == True))
         self.preview_action = QAction("Preview", self)
-        self.preview_action.triggered.connect(lambda: self.runtime.preview())
+        self.preview_action.triggered.connect(lambda: self.runtime.preview(audition=self.workspace.settings.get("always_audition", False) == True))
         self.pause_action = QAction("Pause all", self)
         self.pause_action.triggered.connect(self.runtime.pause_all)
         self.resume_action = QAction("Resume all", self)
@@ -1031,11 +1033,19 @@ class CueWindow(QMainWindow):
         if existing is None or existing.workspace is not self.workspace:
             existing = FindWindow(self.workspace)
             existing.cue_chosen.connect(self.select_cue_by_id)
+            existing.cues_chosen.connect(self.select_cues_by_ids)
             self.tool_windows["find"] = existing
         existing.search()
         existing.show()
         existing.raise_()
         existing.query.setFocus()
+
+    def select_cues_by_ids(self, identifiers: list) -> None:
+        self.tree.clearSelection()
+        for identifier in identifiers:
+            item = self._items.get(identifier)
+            if item is not None:
+                item.setSelected(True)
 
     def select_cue_by_id(self, unique_id: str) -> None:
         item = self._items.get(unique_id)

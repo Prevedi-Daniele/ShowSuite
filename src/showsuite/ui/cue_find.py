@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
 
-FIELDS = ("number", "name", "notes", "type", "target")
+FIELDS = ("number", "name", "notes", "type", "target", "content")
 
 
 def find_cues(workspace, text: str, fields: tuple = FIELDS, case_sensitive: bool = False) -> list:
@@ -27,6 +27,9 @@ def find_cues(workspace, text: str, fields: tuple = FIELDS, case_sensitive: bool
             values.append(cue.cue_type)
         if "target" in fields:
             values.append(cue.target_number)
+        if "content" in fields:
+            for key in ("file_target", "text", "message", "script_source"):
+                values.append(str(cue.params.get(key, "")))
         for value in values:
             haystack = value if case_sensitive == True else value.lower()
             if needle in haystack:
@@ -37,6 +40,7 @@ def find_cues(workspace, text: str, fields: tuple = FIELDS, case_sensitive: bool
 
 class FindWindow(QWidget):
     cue_chosen = Signal(str)
+    cues_chosen = Signal(list)
 
     def __init__(self, workspace):
         super().__init__()
@@ -50,7 +54,7 @@ class FindWindow(QWidget):
         layout.addWidget(self.query)
         row = QHBoxLayout()
         self.boxes = {}
-        for key, label in (("number", "Numero"), ("name", "Nome"), ("notes", "Note"), ("type", "Tipo"), ("target", "Target")):
+        for key, label in (("number", "Numero"), ("name", "Nome"), ("notes", "Note"), ("type", "Tipo"), ("target", "Target"), ("content", "Contenuto")):
             box = QCheckBox(label)
             box.setChecked(True)
             box.toggled.connect(lambda checked: self.search())
@@ -64,6 +68,9 @@ class FindWindow(QWidget):
         self.results.itemActivated.connect(self._activated)
         self.results.itemClicked.connect(self._activated)
         layout.addWidget(self.results)
+        self.select_button = QPushButton("Seleziona trovati")
+        self.select_button.clicked.connect(self.select_found)
+        layout.addWidget(self.select_button)
         self.count_label = QLabel("")
         layout.addWidget(self.count_label)
 
@@ -77,6 +84,10 @@ class FindWindow(QWidget):
             item.setData(Qt.UserRole, cue.unique_id)
             self.results.addItem(item)
         self.count_label.setText("%d trovati" % len(cues))
+
+    def select_found(self) -> None:
+        identifiers = [self.results.item(row).data(Qt.UserRole) for row in range(self.results.count())]
+        self.cues_chosen.emit(identifiers)
 
     def _activated(self, item) -> None:
         self.cue_chosen.emit(item.data(Qt.UserRole))

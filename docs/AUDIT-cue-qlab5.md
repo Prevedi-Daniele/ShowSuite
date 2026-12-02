@@ -32,17 +32,25 @@ trigger hotkey/MIDI/MSC/wall clock/timecode; audio (matrice, slice/loop, rate, e
 video compositor (stage/regioni/route, maschere, edge blend, warp a 4 angoli, layer, testo); ponte Cue↔Light.
 
 ## Manca
-- **Audio Map / object audio**: modello, indirizzi e instradamento fatti, ma con algoritmo APPROSSIMATO (QLab non pubblica la formula di gravity/shadow/filtri): i livelli intermedi non coincidono con QLab. Mancano Audio Map Editor grafico, heatmap, test object reale (solo stato), fade degli oggetti con Fade cue.
+Stato verificato a mano sul capitolo 3.1 (Tools) e sul lavoro dei giorni scorsi; i capitoli 1, 2, 3.4-3.6, 5, 6, 8 e 10 sono stati
+ricontrollati solo in parte (vedi "Audit non completato" in fondo).
+- **Audio Map**: modello, OSC, Audio Map Editor grafico e scheda Oggetti fatti, ma con algoritmo di instradamento APPROSSIMATO (QLab non
+  pubblica la formula); mancano heatmap, sfondo immagine, undo nell'editor, test object reale, fade degli oggetti con Fade cue.
 - **Show control broadcast MSC (8.7)**: la parte OSC è fatta, l'invio MSC ai dispositivi MIDI no.
-- Liste di OSC `/cue/.../` mancanti per tutti i tipi: marker di slice (`sliceMarker`, `addSliceMarker`...), `playlist`, `mute/solo` per canale/oggetto,
-  `liveAverageLevel`, `rotate`, `gang`, `expand/collapse`, `tempDuration`, `soloCueInTime`, `fadeEntries`, `parameterValue(s)`,
-  `valuesForKeysWithArguments`, `surface*`/`stage*`, `*PatchID/Name/Number`.
-- UI: fatti editor matrice/envelope/slice, Fade/Network/MIDI, Timeline (con playhead reale; senza selezione multipla), Audio Map Editor
-  (grafico, senza undo né sfondo), scheda Oggetti, scheda Effetti video, Light Dashboard (equivalente: l'originale è macOS/Lightkey), Find,
-  Paste Cue Properties, Override Controls (per workspace, non globale) e Timecode Status (solo ingresso). Workspace Status con schede Avvisi, Logs (trigger, MIDI in, OSC in/out) e Triggers (sola lettura: modifica dal cue). Mancano: scheda Video Metrics, finestra Monitor e Audition (3.5-3.6), Launcher (3.4), tasti rapidi completi (1.5).
-- Video: effetti video: fatti 17 su ~90 del manuale (colore, blur, pixellate, shutter, window; vedi `cue/videofx.py`), mancano distorsioni, tile, kaleidoscope, droste, spotlight, ombre, ecc.; warp a griglia/Bézier, Mic cue e ingressi, preserve pitch, plugin effetti audio (solo EQ/filtri/delay), uscita LTC reale su scheda audio.
-- Collaborazione multiutente (8.1) e Workspace Templates (2.3).
-- Le impostazioni OSC del workspace (porte) non governano ancora il server (usa 53000/53001/53535 fissi).
+- **OSC non riconosciuti**: 112 su 1047 (vedi `docs/osc_non_riconosciuti.txt`): `liveAverageLevel*`, `gang`, `doLevel/doObjectLevel`,
+  `parameterValue(s)`, `useSecondColor`, `surface*`, `/workingDirectory`, `/udpReplyPort`, `/overrideWindow`, `/timecodeWindow`.
+- **Finestre**: Monitor (uscita video, ingresso, audition), Audition (3.6), Launcher (3.4), scheda Video Metrics, tasti rapidi completi (1.5),
+  Workspace Templates (2.3), preset e disclosure di Paste Cue Properties (3.3).
+- **Tools (3.1)**: "Load to Time" ha solo la finestra di dialogo (niente barra con slider), "Live fade preview" salva l'impostazione ma il
+  motore non la usa ancora; "Black out desktop" non applicabile; auto-patch/unpatch delle luci non fatti (sezione Light).
+- **Video**: effetti 17 su ~90; warp a griglia/Bézier; Mic cue e ingressi; preserve pitch; plugin effetti audio (solo EQ/filtri/delay);
+  uscita LTC reale su scheda audio; Spout/NDI.
+- Collaborazione multiutente (8.1).
+
+## Fatto di recente (menu Strumenti, `ui/cue_tools_menu.py`, `cue/workflow.py`)
+Carica a tempo (anche negativo), elimina numeri, vai ai target, registra sequenza di cue (Timeline o Start First), Always audition,
+evidenzia cue correlati, mescola Playlist, apri/mostra file target, cerca e ricollega file mancanti (solo corrispondenze uniche per nome),
+incolla livelli audio e forma del fade, imposta livelli dal target, Revert del Fade; Find con ricerca nel contenuto e Seleziona trovati.
 
 ## Approssimato
 - Warp video prospettico a 4 angoli, non mesh.
@@ -63,3 +71,8 @@ video compositor (stage/regioni/route, maschere, edge blend, warp a 4 angoli, la
 ## Non provato su hardware
 `MidoBackend` e ingresso MIDI, `sounddevice`, Camera (`cv2.VideoCapture`), LTC su scheda audio, server OSC da client reali (QLab Remote, TouchOSC),
 Arturia MiniLab 3, cavo DSD TECH SH-RS09B, proiettori e uscite video multiple.
+
+## Audit non completato
+Il confronto capitolo per capitolo con il manuale è stato fatto con prove nel codice solo per il capitolo 3.1; per gli altri capitoli
+vale ancora l'elenco sopra, costruito durante il lavoro e quindi non garantito completo. I sotto-agenti incaricati degli altri capitoli
+si sono fermati per il limite di utilizzo e non hanno consegnato risultati.
