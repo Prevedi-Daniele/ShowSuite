@@ -327,3 +327,49 @@ def test_cue_rotti_per_patch_sysex_file_midi_e_canale_ltc(tmp_path):
     assert runtime.broken_reason(timecode) == "canale di uscita LTC non valido"
     timecode.params["channel"] = 3
     assert runtime.broken_reason(timecode) == ""
+
+
+def test_audition_instrada_midi_network_ltc_e_riparte_normale():
+    workspace, runtime, api, hub = setup_runtime()
+    workspace.patches["midi"] = [{"name": "Main", "device": "A"}, {"name": "Cuffia", "device": "B"}]
+    midi = workspace.new_cue(TYPE_MIDI)
+    midi.params.update({"message_type": 1, "command": 0x90, "channel": 1, "byte1": 60, "byte2": 100, "midi_patch": 1})
+    workspace.settings["audition"]["midi"] = "patch:2"
+    runtime.start_cue(midi, audition=True)
+    assert hub.midi_sent[-1][0] == "B"
+    runtime.stop_cue(midi, hard=True)
+    workspace.settings["audition"]["midi"] = "none"
+    hub.midi_sent.clear()
+    runtime.start_cue(midi, audition=True)
+    assert hub.midi_sent == []
+    runtime.stop_cue(midi, hard=True)
+    runtime.start_cue(midi)
+    assert len(hub.midi_sent) == 1 and hub.midi_sent[0][0] == "A"
+    network = workspace.new_cue(TYPE_NETWORK)
+    network.params.update({"message": "/a 1", "network_patch": 1})
+    workspace.settings["audition"]["network"] = "none"
+    hub.network_sent.clear()
+    runtime.start_cue(network, audition=True)
+    assert hub.network_sent == []
+    workspace.settings["audition"]["network"] = "unchanged"
+    runtime.stop_cue(network, hard=True)
+    runtime.start_cue(network, audition=True)
+    assert len(hub.network_sent) == 1
+
+
+def test_audition_audio_video_e_luci(tmp_path):
+    import numpy as np
+    from tests.test_cue_video import setup as video_setup
+    workspace, runtime, compositor, sink, cue = video_setup(tmp_path)
+    workspace.settings["audition"]["video"] = "none"
+    runtime.start_cue(cue, audition=True)
+    assert compositor.render_stage(1)[100, 100, 3] == 0
+    runtime.stop_cue(cue, hard=True)
+    workspace.settings["audition"]["video"] = "window"
+    runtime.start_cue(cue, audition=True)
+    assert compositor.render_stage(1)[100, 100, 3] == 0
+    windows = compositor.render_audition_windows()
+    assert list(windows) == [1] and tuple(windows[1][100, 100, :3]) == (255, 0, 0)
+    # avviato normalmente mentre è in audition: riparte dalle uscite normali
+    runtime.start_cue(cue)
+    assert compositor.render_audition_windows() == {} and compositor.render_stage(1)[100, 100, 3] == 255

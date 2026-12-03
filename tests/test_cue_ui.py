@@ -104,3 +104,25 @@ def test_cart_e_screenshot(tmp_path):
     shutil.copy(tmp_path / "cue.png", "/tmp/cue_shot.png")
     shutil.copy(tmp_path / "cart.png", "/tmp/cart_shot.png")
     window.close()
+
+
+def test_impostazioni_audition_nel_dialogo():
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_window import SettingsDialog
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    workspace = Workspace("A")
+    dialog = SettingsDialog(workspace)
+    mode, number = dialog.audition_editors["audio"]
+    mode.setCurrentIndex(mode.findData("patch"))
+    number.setValue(3)
+    video_mode, video_number = dialog.audition_editors["video"]
+    video_mode.setCurrentIndex(video_mode.findData("window"))
+    light_mode, light_number = dialog.audition_editors["light"]
+    light_mode.setCurrentIndex(light_mode.findData("none"))
+    dialog.apply()
+    audition = workspace.settings["audition"]
+    assert audition["audio"] == "patch:3" and audition["video"] == "window" and audition["light"] == "none"
+    assert audition["midi"] == "unchanged"
+    reopened = SettingsDialog(workspace)
+    assert reopened.audition_editors["audio"][0].currentData() == "patch" and reopened.audition_editors["audio"][1].value() == 3

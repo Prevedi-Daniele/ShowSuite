@@ -79,16 +79,27 @@ class OutputHub:
         return None
 
     # --- invio ---
-    def send_midi(self, patch_number: int, data: bytes, override_key: str = "midiOutput") -> None:
+    def send_midi(self, patch_number: int, data: bytes, override_key: str = "midiOutput", cue: Cue | None = None,
+                  category: str = "midi") -> None:
         if self._overridden(override_key):
             return
+        if cue is not None:
+            routed = self.runtime.routed_patch(cue, category, patch_number)
+            if routed is None:
+                return
+            patch_number = routed
         patch = self.midi_patch(patch_number)
         self.midi_sent.append((patch.get("device", ""), data))
         if self.midi_backend is not None:
             self.midi_backend.send(patch.get("device", ""), data)
 
     def send_network(self, patch_number: int, kind: str, payload: bytes, address: str = "",
-                     arguments: list | None = None) -> None:
+                     arguments: list | None = None, cue: Cue | None = None) -> None:
+        if cue is not None:
+            routed = self.runtime.routed_patch(cue, "network", patch_number)
+            if routed is None:
+                return
+            patch_number = routed
         patch = self.network_patch(patch_number)
         if patch is None:
             return
@@ -175,7 +186,7 @@ class NetworkHandler(ActionHandler):
 
     def _send(self, runtime: Runtime, cue: Cue, values: list | None) -> None:
         address, payload, arguments, kind = self._format_message(runtime, cue, str(cue.params.get("message", "")), values)
-        self.hub.send_network(int(cue.params.get("network_patch", 1)), kind, payload, address, arguments)
+        self.hub.send_network(int(cue.params.get("network_patch", 1)), kind, payload, address, arguments, cue=cue)
 
     def start(self, runtime, state: CueState) -> None:
         cue = state.cue
@@ -259,7 +270,7 @@ class MidiHandler(ActionHandler):
     def start(self, runtime, state: CueState) -> None:
         cue = state.cue
         data, override = self.build(cue)
-        self.hub.send_midi(int(cue.params["midi_patch"]), data, override)
+        self.hub.send_midi(int(cue.params["midi_patch"]), data, override, cue=cue)
         state.midi_next = 0.0
         state.midi_last_value = int(cue.params["byte2"])
 
@@ -274,7 +285,7 @@ class MidiHandler(ActionHandler):
         value = int(round(curves.interpolate(begin, int(end_value), position, params.get("curve"))))
         if value != state.midi_last_value:
             data, override = self.build(cue, value)
-            self.hub.send_midi(int(params["midi_patch"]), data, override)
+            self.hub.send_midi(int(params["midi_patch"]), data, override, cue=state.cue)
             state.midi_last_value = value
 
 
@@ -286,7 +297,7 @@ class MidiHandler(ActionHandler):
         if state.action_duration > 0 and state.action_elapsed >= state.action_duration - 1e-6:
             if state.midi_last_value != int(end_value):
                 data, override = self.build(state.cue, int(end_value))
-                self.hub.send_midi(int(params["midi_patch"]), data, override)
+                self.hub.send_midi(int(params["midi_patch"]), data, override, cue=state.cue)
                 state.midi_last_value = int(end_value)
 
 
@@ -321,13 +332,13 @@ class MidiFileHandler(ActionHandler):
                 state.midi_notes.add((data[0] & 0x0F, data[1]))
             elif kind in (0x80, 0x90) and len(data) == 3:
                 state.midi_notes.discard((data[0] & 0x0F, data[1]))
-            self.hub.send_midi(patch, bytes(data), "sysexOutput" if data[0] == 0xF0 else "midiOutput")
+            self.hub.send_midi(patch, bytes(data), "sysexOutput" if data[0] == 0xF0 else "midiOutput", cue=state.cue)
             state.midi_index = state.midi_index + 1
 
     def stop(self, runtime, state: CueState, hard: bool) -> None:
         patch = int(state.cue.params.get("midi_patch", 1))
         for channel, note in sorted(getattr(state, "midi_notes", set())):
-            self.hub.send_midi(patch, bytes([0x80 | channel, note, 0]))
+            self.hub.send_midi(patch, bytes([0x80 | channel, note, 0]), cue=state.cue)
         state.midi_notes = set()
 
 
@@ -345,7 +356,7 @@ class TimecodeHandler(ActionHandler):
         state.tc_last_frame = None
         if params.get("kind", "mtc") == "mtc":
             self.hub.send_midi(int(params.get("midi_patch", 1)), mtc_full_frame(state.tc_origin, state.tc_format),
-                               "timecodeOutput")
+                               "timecodeOutput", cue=state.cue, category="mtc")
         self.update(runtime, state)
 
     def update(self, runtime, state: CueState) -> None:
@@ -359,10 +370,12 @@ class TimecodeHandler(ActionHandler):
                 frame_time = state.tc_start_seconds + (state.tc_quarter_index // 8) * 2 / real
                 timecode = seconds_to_timecode(frame_time, state.tc_format)
                 data = mtc_quarter_frames(timecode, state.tc_format)[state.tc_quarter_index % 8]
-                self.hub.send_midi(int(params.get("midi_patch", 1)), data, "timecodeOutput")
+                self.hub.send_midi(int(params.get("midi_patch", 1)), data, "timecodeOutput", cue=state.cue, category="mtc")
                 state.tc_quarter_index = state.tc_quarter_index + 1
         else:
             timecode = seconds_to_timecode(position, state.tc_format)
             if timecode != state.tc_last_frame:
                 state.tc_last_frame = timecode
-                self.hub.ltc_frames.append((int(params.get("audio_output_patch", 1)), timecode, state.tc_format))
+                ltc_patch = self.runtime.routed_patch(state.cue, "ltc", int(params.get("audio_output_patch", 1)))
+                if ltc_patch is not None:
+                    self.hub.ltc_frames.append((ltc_patch, timecode, state.tc_format))

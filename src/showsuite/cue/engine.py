@@ -395,6 +395,26 @@ class Runtime:
                     return "loop senza figli con durata"
         return ""
 
+    def audition_setting(self, cue: Cue, category: str) -> str:
+        """Impostazione Audition (manuale 3.6) per un cue: "unchanged", "none", "patch:N" o "window".
+        Vale solo per i cue avviati in audition; gli altri usano sempre le uscite normali."""
+        state = self.states.get(cue.unique_id)
+        if state is None or state.audition == False:
+            return "unchanged"
+        return str(self.workspace.settings.get("audition", {}).get(category, "unchanged"))
+
+    def routed_patch(self, cue: Cue, category: str, number: int) -> int | None:
+        """Patch effettiva di un'uscita: None = nessuna uscita (audition "No output")."""
+        setting = self.audition_setting(cue, category)
+        if setting == "none":
+            return None
+        if setting.startswith("patch:"):
+            try:
+                return int(setting.split(":", 1)[1])
+            except ValueError:
+                return number
+        return number
+
     def simple_patch_reason(self, kind: str, number: int, label: str) -> str:
         """Avvisi delle patch MIDI e di rete (manuale 8.8-8.11): 0 = (unpatched). Senza patch definite vale la predefinita."""
         patches = self.workspace.patches.get(kind, [])
@@ -637,6 +657,10 @@ class Runtime:
         if cue.cue_type == TYPE_CART:
             return False
         existing = self.states.get(cue.unique_id)
+        if existing is not None and existing.is_active() == True and existing.audition == True and audition == False:
+            # Avviato normalmente mentre è in audition: si ferma subito e riparte dalle uscite normali (manuale 3.6)
+            self.stop_cue(cue, hard=True)
+            existing = self.states.get(cue.unique_id)
         if existing is not None and existing.is_active() == True:
             if origin == ORIGIN_TRIGGER:
                 return self._second_trigger(cue, existing)

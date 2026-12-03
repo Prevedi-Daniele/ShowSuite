@@ -143,3 +143,11 @@ Non fatto: le ~70 descrizioni di dispositivi di rete (Eos, grandMA3, X32, PJLink
 ## Capitoli 8.9–8.11 (MIDI, MIDI File, Timecode cue) — verifica
 Corretto: i cue Network/MIDI/MIDI File/Timecode non risultavano mai rotti per i motivi del manuale. Ora lo sono per: patch non assegnata ("unpatched") o inesistente, SysEx con caratteri non validi o lunghezza non valida, file MIDI non valido (tipo 2, danneggiato), Timecode LTC senza patch audio o con canale di uscita 0. Il tipo di messaggio, comandi voce con fade, MSC, SysEx, tempo map dei MIDI File, MTC con tutti i frame rate erano già presenti.
 Non fatto/approssimato: "Incomplete MIDI patch" (patch con avvisi propri) non verificabile senza porte reali; LTC reale su scheda audio non provato (il motore produce i frame, l'audio LTC non è generato); MIDI File SMPTE division non supportata; la finestra Timecode mostra solo l'ultimo cue avviato (come il manuale) ma non il timecode in ingresso.
+
+## Capitolo 3.6 (Audition) — verifica
+Difetto trovato: le impostazioni Audition (7 categorie) esistevano nel modello ma **nessuna uscita le usava**: Audition/Audition Preview suonavano sulle uscite normali. Corretto:
+- `Runtime.audition_setting` / `routed_patch`; MIDI, MTC, LTC, Network, Audio (anche muto) e Luci rispettano "Nessuna uscita" e "Patch alternativa"; Video: nessuna uscita, stage alternativo o **finestra Audition** (`render_audition_windows`).
+- Un cue avviato normalmente mentre è in audition si ferma e riparte dalle uscite normali.
+- Nuova scheda **Audition** nelle impostazioni del workspace.
+Non fatto: la finestra Audition video non è ancora una finestra Qt (il motore produce l'immagine); la scheda Audition del Light Dashboard non esiste (per le luci "scheda" equivale a nessun DMX); l'audio con patch alternativa è provato solo sul calcolo del canale iniziale.
+Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/template/Connect). Capitolo 3.5 (Monitor): manca per stage, ingressi video e mappe. 3.7 (Override) già presente.

@@ -182,3 +182,22 @@ def test_avvisi_patch_audio(tmp_path):
     assert runtime.broken_reason(cue) == ""
     cue.params["audio_output_patch"] = 3
     assert runtime.broken_reason(cue) == "nessuna patch di uscita audio"
+
+
+def test_audition_audio_nessuna_uscita_e_patch_alternativa(tmp_path):
+    workspace, runtime, mixer, cue = make(tmp_path)
+    workspace.settings["audition"]["audio"] = "none"
+    runtime.start_cue(cue, audition=True)
+    silent = render_offline(runtime, mixer, 0.3)
+    assert abs(silent).max() == 0.0
+    runtime.stop_cue(cue, hard=True)
+    workspace.settings["audition"]["audio"] = "unchanged"
+    runtime.start_cue(cue, audition=True)
+    assert abs(render_offline(runtime, mixer, 0.3)).max() > 0.1
+    runtime.stop_cue(cue, hard=True)
+    workspace.settings["audition"]["audio"] = "patch:2"
+    workspace.patches["audio"] = [{"name": "Main", "device": "A", "first_channel": 1},
+                                  {"name": "Cuffia", "device": "B", "first_channel": 2}]
+    mixer.output_channels = 4
+    runtime.start_cue(cue, audition=True)
+    assert mixer._patch_first(cue) == 1

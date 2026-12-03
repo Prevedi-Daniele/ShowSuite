@@ -209,6 +209,8 @@ class AudioMixer(ActionHandler):
     def _patch_first(self, cue: Cue) -> int:
         patches = self.runtime.workspace.patches["audio"]
         number = int(cue.params.get("audio_output_patch", 1))
+        routed = self.runtime.routed_patch(cue, "audio", number)
+        number = number if routed is None else routed
         if 1 <= number <= len(patches):
             return int(patches[number - 1].get("first_channel", 1)) - 1
         return 0
@@ -261,6 +263,8 @@ class AudioMixer(ActionHandler):
         samples = voice.data[left] * (1.0 - fraction) + voice.data[right] * fraction
         samples = samples * valid[:, None]
         matrix = self._crosspoints(cue, samples.shape[1], self._patch_first(cue))
+        if self.runtime.routed_patch(cue, "audio", int(cue.params.get("audio_output_patch", 1))) is None:
+            matrix = matrix * np.float32(0.0)
         envelope = 1.0
         integrated = self.runtime.get_param(cue, "integrated_fade", {"enabled": False, "points": []})
         if integrated.get("enabled", False) == True and len(integrated.get("points", [])) > 0:

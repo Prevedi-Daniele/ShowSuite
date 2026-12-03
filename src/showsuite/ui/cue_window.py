@@ -465,6 +465,10 @@ class CartView(QWidget):
             button.setStyleSheet("background: %s;" % (STATE_COLORS["running"] if running else "#33363b"))
 
 
+AUDITION_CATEGORIES = [("audio", "Audio"), ("video", "Video"), ("midi", "MIDI"), ("mtc", "Timecode (MTC)"),
+                       ("ltc", "Timecode (LTC)"), ("network", "Rete"), ("light", "Luci")]
+
+
 class SettingsDialog(QDialog):
     """Impostazioni del workspace (General, OSC, MIDI/MSC, Audition/Override): editor generico dei campi."""
 
@@ -492,6 +496,33 @@ class SettingsDialog(QDialog):
                 self.editors[key] = editor
                 form.addRow(key.replace("_", " "), editor)
             tabs.addTab(page, title)
+        audition_page = QWidget()
+        audition_form = QFormLayout(audition_page)
+        self.audition_editors: dict = {}
+        for category, label in AUDITION_CATEGORIES:
+            row = QHBoxLayout()
+            mode = QComboBox()
+            mode.addItem("Lascia invariato", "unchanged")
+            mode.addItem("Nessuna uscita", "none")
+            mode.addItem("Patch alternativa", "patch")
+            if category == "video":
+                mode.addItem("Finestra Audition", "window")
+            if category == "light":
+                mode.addItem("Scheda Audition", "window")
+            number = QSpinBox()
+            number.setRange(1, 999)
+            current = str(workspace.settings.get("audition", {}).get(category, "unchanged"))
+            if current.startswith("patch:"):
+                mode.setCurrentIndex(mode.findData("patch"))
+                number.setValue(int(current.split(":", 1)[1]))
+            else:
+                mode.setCurrentIndex(max(0, mode.findData(current)))
+            row.addWidget(mode)
+            row.addWidget(QLabel("n."))
+            row.addWidget(number)
+            self.audition_editors[category] = (mode, number)
+            audition_form.addRow(label, row)
+        tabs.addTab(audition_page, "Audition")
         passcodes = QWidget()
         self.passcode_edit = QPlainTextEdit(json.dumps(workspace.settings["passcodes"], indent=1))
         QVBoxLayout(passcodes).addWidget(self.passcode_edit)
@@ -518,6 +549,10 @@ class SettingsDialog(QDialog):
         return widget
 
     def apply(self) -> None:
+        audition = self.workspace.settings.setdefault("audition", {})
+        for category, (mode, number) in self.audition_editors.items():
+            choice = mode.currentData()
+            audition[category] = "patch:%d" % number.value() if choice == "patch" else choice
         for key, editor in self.editors.items():
             if isinstance(editor, QCheckBox):
                 self.workspace.settings[key] = editor.isChecked()

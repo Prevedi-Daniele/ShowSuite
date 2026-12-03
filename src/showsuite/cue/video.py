@@ -279,6 +279,18 @@ class VideoCompositor(ActionHandler):
             return stages[number - 1]
         return {"name": "Stage", "width": 1920, "height": 1080, "regions": []}
 
+    def effective_stage(self, cue: Cue, audition_window: bool = False) -> int | None:
+        """Stage in cui si disegna il cue: None se non va mostrato qui (audition: nessuna uscita o finestra audition)."""
+        number = int(self.runtime.get_param(cue, "stage", 1))
+        setting = self.runtime.audition_setting(cue, "video")
+        if setting == "none":
+            return None
+        if setting == "window":
+            return number if audition_window == True else None
+        if audition_window == True:
+            return None
+        return self.runtime.routed_patch(cue, "video", number)
+
     def active_layers(self) -> list[tuple[Cue, float]]:
         layers = []
         for state in self.runtime.states.values():
@@ -291,12 +303,12 @@ class VideoCompositor(ActionHandler):
         layers.sort(key=lambda item: int(self.runtime.get_param(item[0], "layer", 0)))
         return layers
 
-    def render_stage(self, number: int = 1) -> np.ndarray:
+    def render_stage(self, number: int = 1, audition_window: bool = False) -> np.ndarray:
         stage = self.stage_definition(number)
         width, height = int(stage["width"]), int(stage["height"])
         canvas = np.zeros((height, width, 4), dtype=np.uint8)
         drawn = [(cue, elapsed) for cue, elapsed in self.active_layers()
-                 if int(self.runtime.get_param(cue, "stage", 1)) == number]
+                 if self.effective_stage(cue, audition_window) == number]
         # "Keep rendering between cues": senza cue in riproduzione lo stage è trasparente (si vede il desktop),
         # a meno che l'opzione sia attiva e lo stage abbia già mostrato qualcosa (fino a Panic All)
         if len(drawn) > 0:
@@ -375,6 +387,12 @@ class VideoCompositor(ActionHandler):
         blend(canvas, warped[..., :3], alpha, str(get("blend_mode", "normal")))
 
     # --- regioni, maschere, edge blend, warp, route ---
+    def render_audition_windows(self) -> dict[int, np.ndarray]:
+        """Immagini per le finestre audition (impostazione Video → "Redirect to Audition window"): una per stage."""
+        numbers = sorted({int(self.runtime.get_param(cue, "stage", 1)) for cue, elapsed in self.active_layers()
+                          if self.runtime.audition_setting(cue, "video") == "window"})
+        return {number: self.render_stage(number, audition_window=True) for number in numbers}
+
     def render_region(self, stage_canvas: np.ndarray, region: dict) -> np.ndarray:
         x, y, width, height = [int(value) for value in region["bounds"]]
         output = stage_canvas[y:y + height, x:x + width].copy()

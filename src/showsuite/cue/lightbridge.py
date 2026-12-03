@@ -129,6 +129,11 @@ class LightHandler(ActionHandler):
         self.bridge = bridge
 
     def start(self, runtime: Runtime, state: CueState) -> None:
+        if runtime.audition_setting(state.cue, "light") in ("none", "window"):
+            # Audition → "No output" oppure "Redirect to Audition tab" (la scheda Audition del Dashboard non c'è: nessun DMX)
+            state.light_commands = []
+            state.light_begin = {}
+            return
         commands = []
         for line in state.cue.params.get("commands", []):
             commands.append(parse_command(line))
