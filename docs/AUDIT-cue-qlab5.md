@@ -91,3 +91,8 @@ si sono fermati per il limite di utilizzo e non hanno consegnato risultati.
 
 ## Tasti di controllo del workspace (2.2) — corretto
 Difetto trovato nell'audit: i tasti di `settings["keyboard_controls"]` (GO, Preview, Load, Panic, Pause, Pause All, Resume All, Panic All, tasti di modifica, Flag) erano solo salvati: Space ed Escape erano fissi nelle QAction, quindi anche "key up" non agiva. Ora `ui/cue_keys.py` li smista (con `ShortcutOverride`), ignorandoli se si sta scrivendo in un campo e ignorando i tasti di modifica/flag in Show Mode. Test: `tests/test_cue_keys.py`. Non provato con tastiera reale.
+
+## Capitoli 2.7 (liste) e 2.8 (cart) — verifica
+- Timecode lista: modi "On Start" e "On Stop" con freewheel già presenti. Mancava: i cue il cui trigger precede il lookback ma la cui durata li fa ancora suonare devono partire dal punto giusto (manuale 2.7). Corretto (`_fire_running_late`); "Load to time" ora vale anche per i cue senza media (Wait, Fade…). Test aggiunto.
+- Cart: griglia 1–15, niente Group, nessun auto-continue, Preview al posto di GO: già a posto. Resta da verificare a occhio: dimensione celle del Cart (Display Size) non implementata.
+- Non fatto: sidebar liste/cart con "Open in New Window" per ogni lista (da controllare), scheda Timecode della lista con pulsante View verso Timecode Status.

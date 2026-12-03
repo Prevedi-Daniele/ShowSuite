@@ -250,3 +250,21 @@ def test_timecode_continuo_fa_partire_il_cue_al_suo_momento():
     for step in range(0, 60):
         fired.extend(manager.timecode_input(container, step * 0.04, now=step * 0.04))
     assert fired == [cue]
+
+
+def test_timecode_avvio_in_ritardo_per_cue_ancora_in_corso():
+    workspace = Workspace("T")
+    container = workspace.active_list()
+    container.params.update({"timecode_sync": True, "timecode_format": 1, "timecode_start_behavior": 0})
+    still_running = workspace.new_cue(TYPE_WAIT)
+    already_over = workspace.new_cue(TYPE_WAIT)
+    still_running.duration = 30
+    already_over.duration = 5
+    still_running.triggers["timecode"] = {"time": "00:01:50:00"}
+    already_over.triggers["timecode"] = {"time": "00:01:50:00"}
+    runtime = Runtime(workspace, ManualClock())
+    manager = TriggerManager(runtime)
+    fired = manager.timecode_input(container, 120.0, now=0.0)
+    assert fired == [still_running]
+    assert abs(runtime.status(still_running)["action_elapsed"] - 10.0) < 0.5
+    assert runtime.is_active(already_over) == False

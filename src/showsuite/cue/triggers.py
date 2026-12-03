@@ -7,6 +7,7 @@ import datetime
 
 from .engine import ORIGIN_TRIGGER, Runtime
 from .model import TYPE_CART, TYPE_LIST, Cue
+from .playback import INFINITE
 from .protocols import (MSC_ACCEPTED_FORMATS, MSC_COMMANDS, MtcDecoder, parse_msc, parse_timecode_text,
                         timecode_to_seconds)
 
@@ -205,6 +206,8 @@ class TriggerManager:
                 fired_range = (previous, seconds, False)
             if fired_range is not None:
                 fired = self._fire_timecode(container, fired_range[0], fired_range[1], include_low=fired_range[2])
+                if fired_range[2] == True:
+                    fired = fired + self._fire_running_late(container, fired_range[0], fired_range[1])
             state["last"] = seconds
         return fired
 
@@ -220,6 +223,28 @@ class TriggerManager:
         if behavior == 3:
             return max(0.0, seconds - float(params.get("timecode_lookback_time", 5.0))), seconds
         return 0.0, seconds
+
+    def _fire_running_late(self, container: Cue, low: float, high: float) -> list[Cue]:
+        """Cue il cui trigger precede il lookback ma la cui durata li farebbe ancora suonare: partono dal punto giusto
+        (manuale 2.7: 'except cues with durations which ought to still be running'). Quelli già finiti non partono."""
+        format_index = int(container.params.get("timecode_format", 1))
+        late = []
+        for cue in container.walk():
+            trigger = cue.triggers.get("timecode")
+            if not trigger:
+                continue
+            hours, minutes, seconds, frames = parse_timecode_text(str(trigger.get("time", "0:0:0:0")))
+            moment = timecode_to_seconds(hours, minutes, seconds, frames, format_index)
+            if moment >= low - 1e-9:
+                continue
+            duration = self.runtime.action_duration(cue)
+            if duration == INFINITE or duration <= 0.0:
+                continue
+            if moment + duration > high:
+                self.runtime.load_cue(cue, high - moment)
+                self._fire(cue, "timecode")
+                late.append(cue)
+        return late
 
     def _fire_timecode(self, container: Cue, low: float, high: float, include_low: bool = True) -> list[Cue]:
         format_index = int(container.params.get("timecode_format", 1))

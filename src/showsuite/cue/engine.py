@@ -606,6 +606,10 @@ class Runtime:
         state.pre_wait_running = False
         state.action_running = True
         state.action_elapsed = 0.0
+        loaded_time = self.loaded.get(cue.unique_id)
+        if loaded_time is not None and cue.cue_type not in (TYPE_AUDIO, TYPE_VIDEO):
+            # "Load to time" vale anche per i cue senza media (Wait, Fade, ...): partono da quel punto
+            state.action_elapsed = max(0.0, float(loaded_time))
         if state.preview == False and self.effective_continue(cue) == CONTINUE_AUTO_CONTINUE:
             state.post_wait_running = True
             state.post_wait_elapsed = 0.0
