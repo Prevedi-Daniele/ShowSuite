@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sys
 
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
@@ -625,8 +625,6 @@ class CueWindow(QMainWindow):
         self.show_mode_action.setCheckable(True)
         self.show_mode_action.toggled.connect(self.set_show_mode)
         bar.addAction(self.show_mode_action)
-        self.go_action.setShortcut(QKeySequence(Qt.Key_Space))
-        self.panic_action.setShortcut(QKeySequence(Qt.Key_Escape))
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("File")
@@ -794,14 +792,32 @@ class CueWindow(QMainWindow):
             self.services.stop()
         super().closeEvent(event)
 
+    def event(self, event) -> bool:
+        if event.type() == QEvent.ShortcutOverride:
+            from .cue_keys import control_for_key, text_input_has_focus
+            sequence = QKeySequence(event.keyCombination()).toString()
+            if text_input_has_focus(self) == False and control_for_key(self.workspace, sequence) is not None:
+                event.accept()
+                return True
+        return super().event(event)
+
     def keyPressEvent(self, event) -> None:
         sequence = QKeySequence(event.keyCombination()).toString()
-        if self.workspace.settings.get("key_up", False) == True and sequence == "Space":
-            # "Require key up before re-arming GO": un secondo Space senza rilascio è ignorato.
-            if "Space" in self._held_keys:
+        from .cue_keys import control_for_key, run_control, text_input_has_focus
+        command = control_for_key(self.workspace, sequence) if text_input_has_focus(self) == False else None
+        if command is not None:
+            if event.isAutoRepeat() == True:
                 event.accept()
                 return
-            self._held_keys.add("Space")
+            if command == "go" and self.workspace.settings.get("key_up", False) == True:
+                # "Require key up before re-arming GO": un secondo GO senza rilascio del tasto è ignorato.
+                if sequence in self._held_keys:
+                    event.accept()
+                    return
+                self._held_keys.add(sequence)
+            run_control(self, command)
+            event.accept()
+            return
         if event.isAutoRepeat() == False and self.services.triggers.key_event(sequence, True):
             event.accept()
             return

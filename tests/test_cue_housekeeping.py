@@ -142,7 +142,7 @@ def check_window(window, workspace, cue, tmp_path, monkeypatch):
     assert "show media" in audio.params["file_target"]
     assert len(os.listdir(housekeeping.backup_directory(workspace.path))) == 1
     workspace.settings["key_up"] = True
-    window.services.triggers.key_event = lambda sequence, down: (window.__dict__.setdefault("pressed", []).append(sequence) if down == True else None) or True
+    window.runtime.go = lambda **keywords: window.__dict__.setdefault("pressed", []).append("Space")
     press = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
     window.keyPressEvent(press)
     window.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier))

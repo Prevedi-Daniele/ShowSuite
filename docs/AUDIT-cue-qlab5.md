@@ -88,3 +88,6 @@ Arturia MiniLab 3, cavo DSD TECH SH-RS09B, proiettori e uscite video multiple.
 Il confronto capitolo per capitolo con il manuale è stato fatto con prove nel codice solo per il capitolo 3.1; per gli altri capitoli
 vale ancora l'elenco sopra, costruito durante il lavoro e quindi non garantito completo. I sotto-agenti incaricati degli altri capitoli
 si sono fermati per il limite di utilizzo e non hanno consegnato risultati.
+
+## Tasti di controllo del workspace (2.2) — corretto
+Difetto trovato nell'audit: i tasti di `settings["keyboard_controls"]` (GO, Preview, Load, Panic, Pause, Pause All, Resume All, Panic All, tasti di modifica, Flag) erano solo salvati: Space ed Escape erano fissi nelle QAction, quindi anche "key up" non agiva. Ora `ui/cue_keys.py` li smista (con `ShortcutOverride`), ignorandoli se si sta scrivendo in un campo e ignorando i tasti di modifica/flag in Show Mode. Test: `tests/test_cue_keys.py`. Non provato con tastiera reale.
