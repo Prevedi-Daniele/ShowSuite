@@ -104,3 +104,10 @@ Trovato e corretto:
 - Timeline: aggiunta selezione dei figli (Ctrl per più) e nudge ⌥←/⌥→ (0,1 s) e ⇧⌥ (0,01 s) sul pre-wait.
 Già a posto: modi Group, Playlist (shuffle, loop, crossfade, second trigger), Start Random round robin, auto-continue/follow, trigger che non spostano il playhead, cue disarmati nelle sequenze.
 Mancano nella Timeline: trim, slip, scala per cue, pin, snap alle guide, zoom con scorciatoie, slice/curve disegnate, shuffle in corsivo nella lista.
+
+## Capitolo 5.3 (Audio cue) — verifica
+Trovato e corretto nel tab Levels/Trim:
+- Mancavano "Set Default Levels", "Set all silent" e i **Gang**: aggiunti (`workflow.set_default_levels/set_all_silent/gang_move`, pulsanti nell'editor). APPROSSIMATO: quando un livello ganged arriva al limite, gli altri non si "riallineano" come nel manuale, restano al limite.
+- Il Trim era un solo valore: ora c'è anche un trim per ogni uscita cue (`trim_outputs`), applicato dopo i fade e non toccabile da Fade cue. Il trim dei singoli oggetti audio non c'è ancora.
+Già a posto: start/end, play count, slice, rate 0,03–33, integrated fade, matrice, oggetti.
+Mancano: Preserve pitch, Audio FX come plugin reali, ⇧I/⇧O per start/end da waveform, nudge dei punti d'envelope con le frecce, indicatore "dog-ear" sulle tab, nomi degli ingressi, Mic cue (5.4).

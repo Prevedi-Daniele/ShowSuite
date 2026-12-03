@@ -159,3 +159,51 @@ def set_levels_from_target(workspace: Workspace, fade: Cue) -> bool:
         return False
     fade.params["levels"] = copy.deepcopy(target.params.get("levels", {}))
     return True
+
+
+SILENT_LEVEL = -200.0
+
+
+def set_all_silent(cue: Cue, input_count: int, output_count: int) -> None:
+    """Levels → Set all silent: tutti i crosspoint a -inf (il main non cambia)."""
+    levels = cue.params.setdefault("levels", {})
+    for key in [key for key in levels if "/" in key]:
+        del levels[key]
+    for row in range(1, input_count + 1):
+        for column in range(1, output_count + 1):
+            levels["%d/%d" % (row, column)] = SILENT_LEVEL
+
+
+def set_default_levels(cue: Cue) -> None:
+    """Levels → Set Default Levels: main a 0 dB, matrice di default (diagonale), nessun gang."""
+    levels = cue.params.setdefault("levels", {})
+    for key in [key for key in levels if "/" in key]:
+        del levels[key]
+    levels["main"] = 0.0
+    cue.params["level_gangs"] = {}
+
+
+def gang_move(cue: Cue, key: str, new_value: float, current_value: float, maximum: float = 12.0) -> dict:
+    """Muove un crosspoint e, insieme, quelli dello stesso gang della stessa quantità; chi arriva al limite si ferma
+    (APPROSSIMAZIONE: il manuale dice che dopo il limite gli altri 'si riallineano'; qui restano ai limiti)."""
+    levels = cue.params.setdefault("levels", {})
+    gangs = cue.params.get("level_gangs", {})
+    delta = new_value - current_value
+    members = [key]
+    label = gangs.get(key, "")
+    if label != "":
+        members = [name for name, value in gangs.items() if value == label]
+        if key not in members:
+            members.append(key)
+    changed = {}
+    for member in members:
+        base = float(levels.get(member, SILENT_LEVEL))
+        if member == key:
+            target = new_value
+        elif base <= SILENT_LEVEL and delta < 0:
+            target = base
+        else:
+            target = base + delta
+        levels[member] = max(SILENT_LEVEL, min(maximum, target))
+        changed[member] = levels[member]
+    return changed

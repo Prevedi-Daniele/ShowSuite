@@ -159,6 +159,11 @@ class AudioMixer(ActionHandler):
                     matrix[row, column] = db_to_gain(float(levels[key]))
         self._apply_objects(cue, matrix, file_channels, patch_first)
         self._apply_cue_mute_solo(cue, matrix, patch_first)
+        # Trim (post-fader, non automatabile): un valore per ogni uscita cue, più il trim generale
+        for name, value in self.runtime.get_param(cue, "trim_outputs", {}).items():
+            column = int(name) - 1
+            if 0 <= column < self.output_channels:
+                matrix[:, column] = matrix[:, column] * np.float32(db_to_gain(float(value)))
         return matrix * np.float32(db_to_gain(float(main) + trim))
 
     def _apply_cue_mute_solo(self, cue: Cue, matrix: np.ndarray, patch_first: int) -> None:

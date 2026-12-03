@@ -228,3 +228,25 @@ def test_video_effects_editor():
     assert cue.params["video_fx"][0]["parameters"]["inputPower"] == 1.0
     editor.remove_effect()
     assert len(cue.params["video_fx"]) == 1
+
+
+def test_livelli_silenzio_default_gang_e_trim():
+    from showsuite.cue import workflow
+    from showsuite.ui.cue_editors import LevelsEditor
+    workspace, cue = make_cue()
+    editor = LevelsEditor(workspace)
+    editor.load(cue)
+    editor.set_all_silent()
+    assert all(value <= -100 for key, value in cue.params["levels"].items() if "/" in key)
+    editor.set_default_levels()
+    assert editor.crosspoint(0, 0) == 0.0 and cue.params["levels"]["main"] == 0.0
+    editor.gang_button.setChecked(True)
+    editor.table.item(0, 0).setText("a")
+    editor.table.item(1, 1).setText("a")
+    editor.gang_button.setChecked(False)
+    editor.table.item(0, 0).setText("-10")
+    assert cue.params["levels"]["1/1"] == -10.0 and cue.params["levels"]["2/2"] == -10.0
+    editor.trim_table.item(0, 1).setText("-3")
+    assert cue.params["trim_outputs"]["2"] == -3.0
+    moved = workflow.gang_move(cue, "1/1", 20.0, -10.0)
+    assert moved["1/1"] == 12.0 and moved["2/2"] == 12.0

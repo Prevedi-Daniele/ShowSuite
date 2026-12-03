@@ -64,6 +64,24 @@ class LevelsEditor(QWidget):
         reset = QPushButton("Ripristina matrice")
         reset.clicked.connect(self.reset_matrix)
         layout.addWidget(reset)
+        buttons = QHBoxLayout()
+        self.default_button = QPushButton("Livelli di default")
+        self.default_button.clicked.connect(self.set_default_levels)
+        self.silent_button = QPushButton("Tutto silenzio")
+        self.silent_button.clicked.connect(self.set_all_silent)
+        self.gang_button = QPushButton("Assegna gang")
+        self.gang_button.setCheckable(True)
+        self.gang_button.toggled.connect(self._toggle_gang_mode)
+        for button in (self.default_button, self.silent_button, self.gang_button):
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
+        self.trim_table = QTableWidget(1, 0)
+        self.trim_table.setMaximumHeight(60)
+        self.trim_table.verticalHeader().setVisible(False)
+        self.trim_table.itemChanged.connect(self._trim_cell_changed)
+        layout.addWidget(QLabel("Trim per uscita (dB, post-fader, non automatizzabile)"))
+        layout.addWidget(self.trim_table)
+        self.gang_mode = False
 
     def load(self, cue: Cue | None) -> None:
         self._loading = True
@@ -83,10 +101,57 @@ class LevelsEditor(QWidget):
         self.table.setColumnCount(columns)
         self.table.setHorizontalHeaderLabels(["Out %d" % (column + 1) for column in range(columns)])
         self.table.setVerticalHeaderLabels(["In %d" % (row + 1) for row in range(rows)])
-        for row in range(rows):
-            for column in range(columns):
-                self.table.setItem(row, column, QTableWidgetItem(format_decibel(self.crosspoint(row, column))))
+        self._fill_cells()
+        self.trim_table.clear()
+        self.trim_table.setColumnCount(columns)
+        self.trim_table.setHorizontalHeaderLabels(["Out %d" % (column + 1) for column in range(columns)])
+        trims = cue.params.get("trim_outputs", {})
+        for column in range(columns):
+            self.trim_table.setItem(0, column, QTableWidgetItem(format_decibel(float(trims.get(str(column + 1), 0.0)))))
         self._loading = False
+
+    def _fill_cells(self) -> None:
+        gangs = self.cue.params.get("level_gangs", {}) if self.cue is not None else {}
+        for row in range(self.table.rowCount()):
+            for column in range(self.table.columnCount()):
+                key = "%d/%d" % (row + 1, column + 1)
+                if self.gang_mode == True:
+                    text = gangs.get(key, "")
+                else:
+                    text = format_decibel(self.crosspoint(row, column))
+                self.table.setItem(row, column, QTableWidgetItem(text))
+
+    def _toggle_gang_mode(self, enabled: bool) -> None:
+        self.gang_mode = enabled
+        if self.cue is None:
+            return
+        self._loading = True
+        self._fill_cells()
+        self._loading = False
+
+    def set_default_levels(self) -> None:
+        if self.cue is not None:
+            from ..cue import workflow
+            workflow.set_default_levels(self.cue)
+            self.load(self.cue)
+            self.changed.emit()
+
+    def set_all_silent(self) -> None:
+        if self.cue is not None:
+            from ..cue import workflow
+            workflow.set_all_silent(self.cue, self.table.rowCount(), self.table.columnCount())
+            self.load(self.cue)
+            self.changed.emit()
+
+    def _trim_cell_changed(self, item: QTableWidgetItem) -> None:
+        if self._loading == True or self.cue is None:
+            return
+        try:
+            value = parse_decibel(item.text())
+        except ValueError:
+            return
+        self.cue.params.setdefault("trim_outputs", {})[str(item.column() + 1)] = value
+        self.changed.emit()
 
     def crosspoint(self, row: int, column: int) -> float:
         levels = self.cue.params.get("levels", {})
@@ -116,12 +181,31 @@ class LevelsEditor(QWidget):
     def _cell_changed(self, item: QTableWidgetItem) -> None:
         if self._loading == True or self.cue is None:
             return
+        if self.gang_mode == True:
+            key = "%d/%d" % (item.row() + 1, item.column() + 1)
+            gangs = self.cue.params.setdefault("level_gangs", {})
+            if item.text().strip() == "":
+                gangs.pop(key, None)
+            else:
+                gangs[key] = item.text().strip()
+            self.changed.emit()
+            return
         try:
             value = parse_decibel(item.text())
         except ValueError:
             self._loading = True
             item.setText(format_decibel(self.crosspoint(item.row(), item.column())))
             self._loading = False
+            return
+        key = "%d/%d" % (item.row() + 1, item.column() + 1)
+        if key in self.cue.params.get("level_gangs", {}):
+            from ..cue import workflow
+            previous = self.crosspoint(item.row(), item.column())
+            if len([name for name in self.cue.params.get("levels", {}) if "/" in name]) == 0:
+                self.set_crosspoint(item.row(), item.column(), previous)
+            workflow.gang_move(self.cue, key, value, previous)
+            self.load(self.cue)
+            self.changed.emit()
             return
         self.set_crosspoint(item.row(), item.column(), value)
 

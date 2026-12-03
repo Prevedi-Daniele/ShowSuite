@@ -159,3 +159,12 @@ def test_object_audio_instrada_un_oggetto_sulle_uscite_della_mappa(tmp_path):
     runtime2.start_cue(cue)
     audio2 = render_offline(runtime2, mixer2, 0.2)
     assert audio2[100, 0] == pytest.approx(0.5, abs=1e-3) and audio2[100, 1] == pytest.approx(0.0, abs=1e-3)
+
+
+def test_trim_per_uscita_e_fuori_dall_automazione(tmp_path):
+    workspace, runtime, mixer, cue = make(tmp_path)
+    cue.params["trim_outputs"] = {"1": -6.0206}
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 0.5)
+    assert audio[800, 0] == pytest.approx(0.25, abs=1e-2)
+    assert audio[800, 1] == pytest.approx(0.5, abs=1e-2)
