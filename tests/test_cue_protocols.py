@@ -299,3 +299,31 @@ def test_network_resend_ripete_il_messaggio():
         runtime.advance(0.02)
     assert 10 <= len(hub.network_sent) <= 12
     assert all(decode_packet(item[3])[0] == ("/ping", [1]) for item in hub.network_sent)
+
+
+def test_cue_rotti_per_patch_sysex_file_midi_e_canale_ltc(tmp_path):
+    workspace, runtime, api, hub = setup_runtime()
+    midi = workspace.new_cue(TYPE_MIDI)
+    assert runtime.broken_reason(midi) == ""
+    midi.params["midi_patch"] = 0
+    assert runtime.broken_reason(midi) == "nessuna patch MIDI"
+    midi.params.update({"midi_patch": 1, "message_type": 3, "raw_string": "7E 7F 09 01"})
+    assert runtime.broken_reason(midi) == ""
+    midi.params["raw_string"] = "7E ZZ"
+    assert runtime.broken_reason(midi) == "caratteri non validi nel SysEx"
+    midi.params["raw_string"] = ""
+    assert runtime.broken_reason(midi) == "lunghezza del SysEx non valida"
+    network = workspace.new_cue(TYPE_NETWORK)
+    network.params.update({"message": "/a", "network_patch": 0})
+    assert runtime.broken_reason(network) == "nessuna patch rete"
+    broken_file = tmp_path / "rotto.mid"
+    broken_file.write_bytes(b"non e' un file midi")
+    midi_file = workspace.new_cue("midi file")
+    midi_file.params["file_target"] = str(broken_file)
+    runtime.check_files = True
+    assert runtime.broken_reason(midi_file) == "file MIDI non valido"
+    timecode = workspace.new_cue(TYPE_TIMECODE)
+    timecode.params["kind"] = "ltc"
+    assert runtime.broken_reason(timecode) == "canale di uscita LTC non valido"
+    timecode.params["channel"] = 3
+    assert runtime.broken_reason(timecode) == ""

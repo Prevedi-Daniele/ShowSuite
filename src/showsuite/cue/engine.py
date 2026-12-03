@@ -344,8 +344,32 @@ class Runtime:
                 return "nessun parametro attivo"
         if cue_type == TYPE_SCRIPT and cue.params.get("compile_error", "") != "":
             return "errore di script"
-        if cue_type == TYPE_NETWORK and str(cue.params.get("message", "")).strip() == "":
-            return "messaggio mancante"
+        if cue_type == TYPE_NETWORK:
+            reason = self.simple_patch_reason("network", int(cue.params.get("network_patch", 1)), "rete")
+            if reason != "":
+                return reason
+            if str(cue.params.get("message", "")).strip() == "":
+                return "messaggio mancante"
+        if cue_type in (TYPE_MIDI, TYPE_MIDI_FILE) or (cue_type == TYPE_TIMECODE and cue.params.get("kind", "mtc") == "mtc"):
+            reason = self.simple_patch_reason("midi", int(cue.params.get("midi_patch", 1)), "MIDI")
+            if reason != "":
+                return reason
+        if cue_type == TYPE_MIDI and int(cue.params.get("message_type", 1)) == 3:
+            try:
+                from .protocols import sysex_from_text
+                sysex_from_text(str(cue.params.get("raw_string", "")))
+            except ValueError as error:
+                if "invalid literal" in str(error):
+                    return "caratteri non validi nel SysEx"
+                return "lunghezza del SysEx non valida"
+        if cue_type == TYPE_MIDI_FILE and self.check_files == True and self.midi_file_valid(cue) == False:
+            return "file MIDI non valido"
+        if cue_type == TYPE_TIMECODE and cue.params.get("kind", "mtc") == "ltc":
+            reason = self.audio_patch_reason(int(cue.params.get("audio_output_patch", 1)))
+            if reason != "":
+                return reason
+            if int(cue.params.get("channel", 0)) < 1:
+                return "canale di uscita LTC non valido"
         parent = cue.parent
         if parent is not None and parent.cue_type == TYPE_GROUP:
             mode = parent.group_mode()
@@ -370,6 +394,32 @@ class Runtime:
                 if has_duration == False:
                     return "loop senza figli con durata"
         return ""
+
+    def simple_patch_reason(self, kind: str, number: int, label: str) -> str:
+        """Avvisi delle patch MIDI e di rete (manuale 8.8-8.11): 0 = (unpatched). Senza patch definite vale la predefinita."""
+        patches = self.workspace.patches.get(kind, [])
+        if number < 1:
+            return "nessuna patch " + label
+        if len(patches) > 0 and number > len(patches):
+            return "nessuna patch " + label
+        return ""
+
+    def midi_file_valid(self, cue: Cue) -> bool:
+        from .protocols import parse_midi_file
+        path = cue.params.get("file_target", "")
+        try:
+            stamp = os.path.getmtime(path)
+        except OSError:
+            return True
+        cache = self.__dict__.setdefault("_midi_valid_cache", {})
+        if cache.get(path, (None, None))[0] != stamp:
+            try:
+                with open(path, "rb") as handle:
+                    parse_midi_file(handle.read())
+                cache[path] = (stamp, True)
+            except (ValueError, OSError, IndexError, KeyError):
+                cache[path] = (stamp, False)
+        return cache[path][1]
 
     def audio_patch_reason(self, number: int) -> str:
         """Avvisi di una patch audio (manuale 5.5). Senza nessuna patch definita vale l'uscita predefinita: nessun avviso."""

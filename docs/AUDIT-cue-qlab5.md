@@ -139,3 +139,7 @@ Trovato e corretto:
 - Il fade 2D non aveva un editor del percorso: aggiunto canvas (clic = punto, trascina = sposta, clic destro = elimina) con Inverti, Specchio orizz./vert., Ruota 90°, Cancella. Mancano ancora strumento cerchio, selezione a riquadro, menu di allineamento degli assi, aiuto con le scorciatoie.
 Già a posto: OSC/UDP/TCP, formattazione OSC con virgolette e interi/float, query, fps, curve.
 Non fatto: le ~70 descrizioni di dispositivi di rete (Eos, grandMA3, X32, PJLink, ecc.) con menu di comandi dedicati; \T \F \I \N come argomenti OSC da verificare.
+
+## Capitoli 8.9–8.11 (MIDI, MIDI File, Timecode cue) — verifica
+Corretto: i cue Network/MIDI/MIDI File/Timecode non risultavano mai rotti per i motivi del manuale. Ora lo sono per: patch non assegnata ("unpatched") o inesistente, SysEx con caratteri non validi o lunghezza non valida, file MIDI non valido (tipo 2, danneggiato), Timecode LTC senza patch audio o con canale di uscita 0. Il tipo di messaggio, comandi voce con fade, MSC, SysEx, tempo map dei MIDI File, MTC con tutti i frame rate erano già presenti.
+Non fatto/approssimato: "Incomplete MIDI patch" (patch con avvisi propri) non verificabile senza porte reali; LTC reale su scheda audio non provato (il motore produce i frame, l'audio LTC non è generato); MIDI File SMPTE division non supportata; la finestra Timecode mostra solo l'ultimo cue avviato (come il manuale) ma non il timecode in ingresso.
