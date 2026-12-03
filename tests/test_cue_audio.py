@@ -168,3 +168,17 @@ def test_trim_per_uscita_e_fuori_dall_automazione(tmp_path):
     audio = render_offline(runtime, mixer, 0.5)
     assert audio[800, 0] == pytest.approx(0.25, abs=1e-2)
     assert audio[800, 1] == pytest.approx(0.5, abs=1e-2)
+
+
+def test_avvisi_patch_audio(tmp_path):
+    from showsuite.ui.cue_active import warning_rows
+    workspace, runtime, mixer, cue = make(tmp_path)
+    runtime.check_files = False
+    assert runtime.broken_reason(cue) == ""
+    workspace.patches["audio"].append({"name": "Main", "device": ""})
+    assert runtime.broken_reason(cue) == "patch audio senza dispositivo"
+    assert any("Patch audio 1" in row["name"] for row in warning_rows(runtime))
+    workspace.patches["audio"][0]["device"] = "Scheda"
+    assert runtime.broken_reason(cue) == ""
+    cue.params["audio_output_patch"] = 3
+    assert runtime.broken_reason(cue) == "nessuna patch di uscita audio"

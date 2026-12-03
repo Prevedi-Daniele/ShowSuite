@@ -318,6 +318,10 @@ class Runtime:
                 return "nessun file"
             if self.check_files == True and os.path.exists(path) == False:
                 return "file mancante"
+            if cue_type == TYPE_AUDIO:
+                patch_reason = self.audio_patch_reason(int(cue.params.get("audio_output_patch", 1)))
+                if patch_reason != "":
+                    return patch_reason
             if cue_type in (TYPE_AUDIO, TYPE_VIDEO) and self.media_duration(cue) is not None:
                 if self.make_plan(cue).is_playable() == False:
                     return "tutte le slice hanno play count 0"
@@ -365,6 +369,17 @@ class Runtime:
                         has_duration = True
                 if has_duration == False:
                     return "loop senza figli con durata"
+        return ""
+
+    def audio_patch_reason(self, number: int) -> str:
+        """Avvisi di una patch audio (manuale 5.5). Senza nessuna patch definita vale l'uscita predefinita: nessun avviso."""
+        patches = self.workspace.patches.get("audio", [])
+        if len(patches) == 0:
+            return ""
+        if number < 1 or number > len(patches):
+            return "nessuna patch di uscita audio"
+        if "device" in patches[number - 1] and str(patches[number - 1]["device"]).strip() == "":
+            return "patch audio senza dispositivo"
         return ""
 
     def is_broken(self, cue: Cue) -> bool:

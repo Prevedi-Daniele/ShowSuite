@@ -153,3 +153,13 @@ def find_map(maps: list, reference: str) -> dict | None:
         if audio_map["unique_id"] == reference or audio_map["name"] == reference:
             return audio_map
     return None
+
+
+def heatmap_step(decibel: float) -> int:
+    """Gradino della heatmap (manuale 5.6): 0 = oltre 0 dB (quasi bianco), da 1 (0 dB) a 21 (-60 dB) a passi di 3 dB,
+    22 = -inf (nero). Sono 23 gradini."""
+    if decibel <= MINUS_INFINITY / 2.0:
+        return 22
+    if decibel > 0.0:
+        return 0
+    return min(21, 1 + int(round(0.0 - decibel) // 3))

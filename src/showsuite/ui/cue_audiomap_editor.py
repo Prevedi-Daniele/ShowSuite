@@ -25,6 +25,16 @@ COLOR_VALUES = {"berry": "#8e2f5b", "blue": "#3b6fd4", "crimson": "#c0243a", "cy
                 "none": "#e8e8e8"}
 
 
+def heat_color(step: int) -> QColor:
+    """Scala: quasi bianco, poi dal rosa chiarissimo al viola scurissimo, infine nero."""
+    if step <= 0:
+        return QColor(250, 250, 250, 255)
+    if step >= 22:
+        return QColor(0, 0, 0, 255)
+    fraction = (step - 1) / 20.0
+    return QColor(int(255 - 190 * fraction), int(225 - 200 * fraction), int(235 - 150 * fraction), 255)
+
+
 class MapCanvas(QWidget):
     selection_changed = Signal()
     edited = Signal()
@@ -32,6 +42,7 @@ class MapCanvas(QWidget):
     def __init__(self):
         super().__init__()
         self.audio_map: dict | None = None
+        self.heatmap_output = None
         self.selected: tuple[str, str] | None = None     # (tipo, unique_id)
         self.dragging = False
         self.setMinimumSize(360, 360)
@@ -111,12 +122,35 @@ class MapCanvas(QWidget):
         painter.setPen(QPen(QColor("#555555"), 1))
         painter.setBrush(QColor("#2a2d31"))
         painter.drawRect(QRectF(10, 10, corner.x() - 10, corner.y() - 10))
+        if self.heatmap_output is not None:
+            self._paint_heatmap(painter)
         for item in self.audio_map["filters"]:
             self._paint_filter(painter, item)
         for item in self.audio_map["marks"]:
             self._paint_mark(painter, item)
         for item in self.audio_map["objects"]:
             self._paint_object(painter, item)
+
+    def _paint_heatmap(self, painter: QPainter) -> None:
+        from ..cue.audiomap import heatmap_step, object_levels
+        cells = 40
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        width = float(self.audio_map["width"])
+        height = float(self.audio_map["height"])
+        for row in range(cells):
+            for column in range(cells):
+                x = (column + 0.5) * width / cells
+                y = (row + 0.5) * height / cells
+                levels = object_levels(self.audio_map, x, y, 0.0, [self.heatmap_output])
+                step = heatmap_step(levels[self.heatmap_output])
+                painter.fillRect(QRectF(self.to_screen(column * width / cells, row * height / cells),
+                                        self.to_screen((column + 1) * width / cells + 1.0 / self.scale(), (row + 1) * height / cells + 1.0 / self.scale())),
+                                 heat_color(step))
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+    def set_heatmap_output(self, output) -> None:
+        self.heatmap_output = output
+        self.update()
 
     def _is_selected(self, kind: str, item: dict) -> bool:
         return self.selected == (kind, item["unique_id"])
@@ -179,6 +213,10 @@ class AudioMapEditor(QWidget):
         top.addWidget(self.map_name, 1)
         top.addWidget(self.new_map_button)
         top.addWidget(self.delete_map_button)
+        self.heatmap_box = QComboBox()
+        self.heatmap_box.addItem("Heatmap: nessuna", None)
+        self.heatmap_box.currentIndexChanged.connect(lambda: self.canvas.set_heatmap_output(self.heatmap_box.currentData()))
+        top.addWidget(self.heatmap_box)
         root.addLayout(top)
         split = QSplitter()
         self.canvas = MapCanvas()
@@ -272,8 +310,22 @@ class AudioMapEditor(QWidget):
         self.map_name.setText(audio_map["name"] if audio_map is not None else "")
         for button in self.add_buttons.values():
             button.setEnabled(audio_map is not None)
+        self._fill_heatmap_outputs(audio_map)
         self._selection_changed()
         self.canvas.update()
+
+    def _fill_heatmap_outputs(self, audio_map) -> None:
+        self.heatmap_box.blockSignals(True)
+        self.heatmap_box.clear()
+        self.heatmap_box.addItem("Heatmap: nessuna", None)
+        used = set()
+        if audio_map is not None:
+            for mark in audio_map["marks"]:
+                used.update(mark["levels"].keys())
+        for output in sorted(used):
+            self.heatmap_box.addItem("Heatmap: uscita %s" % output, output)
+        self.heatmap_box.blockSignals(False)
+        self.canvas.set_heatmap_output(None)
 
     def add_map(self) -> None:
         number = len(self.maps()) + 1

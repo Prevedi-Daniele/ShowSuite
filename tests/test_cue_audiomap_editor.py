@@ -116,3 +116,9 @@ def test_elimina_elemento():
     editor.add_item("filters")
     editor.delete_item()
     assert workspace.patches["audio_map"][0]["filters"] == []
+
+
+def test_heatmap_gradini_e_combo():
+    from showsuite.cue.audiomap import heatmap_step
+    assert heatmap_step(3.0) == 0 and heatmap_step(0.0) == 1 and heatmap_step(-60.0) == 21
+    assert heatmap_step(-200.0) == 22 and heatmap_step(-6.0) == 3

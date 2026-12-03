@@ -111,3 +111,8 @@ Trovato e corretto nel tab Levels/Trim:
 - Il Trim era un solo valore: ora c'è anche un trim per ogni uscita cue (`trim_outputs`), applicato dopo i fade e non toccabile da Fade cue. Il trim dei singoli oggetti audio non c'è ancora.
 Già a posto: start/end, play count, slice, rate 0,03–33, integrated fade, matrice, oggetti.
 Mancano: Preserve pitch, Audio FX come plugin reali, ⇧I/⇧O per start/end da waveform, nudge dei punti d'envelope con le frecce, indicatore "dog-ear" sulle tab, nomi degli ingressi, Mic cue (5.4).
+
+## Capitoli 5.5–5.7 (patch audio, Audio Map Editor, fade) — verifica
+Corretto: le patch audio non generavano avvisi. Ora un Audio cue è rotto se la sua patch non esiste o non ha dispositivo, e le patch compaiono tra gli Avvisi (solo se esistono patch definite; senza patch vale l'uscita predefinita). "Dispositivo mancante/senza uscite" non è verificabile senza scheda audio reale. Aggiunta la **heatmap** nell'Audio Map Editor (23 gradini come da manuale, colori approssimati, verificata con screenshot).
+Già a posto: marks (gravity 0,1–5, shadow 0–90°), filtri con passthrough, oggetti con spread, reset alle posizioni home.
+Mancano: oggetto di test con file audio, option-hover, immagine di sfondo (con invert), "Show outputs for patch", Monitor della mappa, inserimento AudioUnit su uscite, Fade verso patch/mappe via UI (via OSC sì).

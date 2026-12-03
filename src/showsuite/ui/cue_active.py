@@ -41,6 +41,11 @@ def warning_rows(runtime: Runtime) -> list[dict]:
         reason = runtime.broken_reason(cue)
         if reason != "":
             rows.append({"cue": cue, "number": cue.number, "name": cue.display_name(), "reason": reason})
+    for index in range(len(runtime.workspace.patches.get("audio", []))):
+        reason = runtime.audio_patch_reason(index + 1)
+        if reason != "":
+            name = runtime.workspace.patches["audio"][index].get("name", "")
+            rows.append({"cue": None, "number": "", "name": "Patch audio %d %s" % (index + 1, name), "reason": reason})
     return rows
 
 
