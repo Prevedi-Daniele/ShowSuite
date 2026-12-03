@@ -1,9 +1,9 @@
 """Editor dedicati ai cue Network, MIDI e Fade (e widget curva condiviso)."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Signal
+from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLineEdit, QSpinBox, QTableWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLineEdit, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..cue.curves import CURVE_TYPES, default_curve, evaluate
@@ -155,6 +155,108 @@ class CurveEditor(BoundEditor):
             self.changed.emit()
 
 
+def path_reversed(path: list) -> list:
+    return [list(point) for point in reversed(path)]
+
+
+def path_flipped(path: list, horizontal: bool) -> list:
+    """Capovolge il percorso attorno all'asse Y (horizontal) o X (vertical) passante per il centro del suo riquadro."""
+    if len(path) == 0:
+        return []
+    index = 0 if horizontal == True else 1
+    values = [point[index] for point in path]
+    middle = (min(values) + max(values)) / 2.0
+    result = []
+    for point in path:
+        flipped = list(point)
+        flipped[index] = 2.0 * middle - point[index]
+        result.append(flipped)
+    return result
+
+
+def path_rotated(path: list) -> list:
+    """Ruota di 90° (in senso orario con l'asse Y verso l'alto) attorno al centro del riquadro."""
+    if len(path) == 0:
+        return []
+    center_x = (min(point[0] for point in path) + max(point[0] for point in path)) / 2.0
+    center_y = (min(point[1] for point in path) + max(point[1] for point in path)) / 2.0
+    return [[center_x + (point[1] - center_y), center_y - (point[0] - center_x)] for point in path]
+
+
+class PathCanvas(QWidget):
+    """Percorso del fade 2D (manuale 8.8): clic per aggiungere punti, trascina per spostarli, clic destro per
+    eliminarli. Origine al centro, valori da -100 a 100 per asse; il verde è l'inizio, il rosso la fine."""
+    changed = Signal()
+    RANGE = 100.0
+
+    def __init__(self):
+        super().__init__()
+        self.path: list = []
+        self.dragging = -1
+        self.setMinimumSize(200, 200)
+
+    def to_screen(self, point) -> tuple:
+        return (self.width() / 2.0 + point[0] / self.RANGE * self.width() / 2.0,
+                self.height() / 2.0 - point[1] / self.RANGE * self.height() / 2.0)
+
+    def to_value(self, x: float, y: float) -> list:
+        return [round((x - self.width() / 2.0) / (self.width() / 2.0) * self.RANGE, 2),
+                round((self.height() / 2.0 - y) / (self.height() / 2.0) * self.RANGE, 2)]
+
+    def point_at(self, x: float, y: float) -> int:
+        for index, point in enumerate(self.path):
+            screen_x, screen_y = self.to_screen(point)
+            if abs(screen_x - x) <= 7 and abs(screen_y - y) <= 7:
+                return index
+        return -1
+
+    def paintEvent(self, event) -> None:
+        from PySide6.QtGui import QColor, QPainter, QPen
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#1d3a6e"))
+        painter.setPen(QPen(QColor("#3c5a96"), 1))
+        painter.drawLine(self.width() // 2, 0, self.width() // 2, self.height())
+        painter.drawLine(0, self.height() // 2, self.width(), self.height() // 2)
+        painter.setPen(QPen(QColor("#f0d83a"), 2))
+        for index in range(len(self.path) - 1):
+            first, second = self.to_screen(self.path[index]), self.to_screen(self.path[index + 1])
+            painter.drawLine(int(first[0]), int(first[1]), int(second[0]), int(second[1]))
+        for index, point in enumerate(self.path):
+            screen_x, screen_y = self.to_screen(point)
+            painter.setBrush(QColor("#f0d83a"))
+            if index == 0:
+                painter.setBrush(QColor("#3fb450"))
+            elif index == len(self.path) - 1:
+                painter.setBrush(QColor("#e03030"))
+            painter.drawEllipse(int(screen_x) - 4, int(screen_y) - 4, 8, 8)
+
+    def mousePressEvent(self, event) -> None:
+        x, y = event.position().x(), event.position().y()
+        index = self.point_at(x, y)
+        if event.button() == Qt.RightButton:
+            if index >= 0:
+                del self.path[index]
+                self.changed.emit()
+                self.update()
+            return
+        if index >= 0:
+            self.dragging = index
+            return
+        self.path.append(self.to_value(x, y))
+        self.dragging = len(self.path) - 1
+        self.changed.emit()
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self.dragging >= 0:
+            self.path[self.dragging] = self.to_value(event.position().x(), event.position().y())
+            self.changed.emit()
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        self.dragging = -1
+
+
 class NetworkEditor(BoundEditor):
     def __init__(self):
         super().__init__()
@@ -164,9 +266,9 @@ class NetworkEditor(BoundEditor):
         for label, value in (("OSC", "osc"), ("UDP", "udp"), ("TCP", "tcp")):
             self.kind.addItem(label, value)
         self.message = self.bind(QLineEdit(), "message", "text")
-        self.message.setPlaceholderText("/cue/1/start   oppure   /fader $1")
+        self.message.setPlaceholderText("/cue/1/start   oppure   /fader #v#")
         self.fade_type = self.bind(QComboBox(), "fade_type", "index")
-        self.fade_type.addItems(["Nessun fade", "1 valore ($1)", "2 valori ($1 $2)"])
+        self.fade_type.addItems(["Nessun fade", "Fade 1D (#v#)", "Fade 2D (#x# #y#)", "Resend (ripeti)"])
         self.number_type = self.bind(QComboBox(), "number_type", "index")
         self.number_type.addItems(["Intero", "Decimale"])
         self.fade_from = self.bind(self.double(-1000000, 1000000), "fade_from", "float")
@@ -183,8 +285,33 @@ class NetworkEditor(BoundEditor):
         layout.addRow("A", self.fade_to)
         layout.addRow("Aggiornamenti/s", self.fps)
         layout.addRow(self.curve)
+        self.path_canvas = PathCanvas()
+        self.path_canvas.changed.connect(self._path_changed)
+        layout.addRow("Percorso 2D", self.path_canvas)
+        tools = QHBoxLayout()
+        for label, action in (("Inverti", path_reversed), ("Specchio orizz.", lambda path: path_flipped(path, True)),
+                              ("Specchio vert.", lambda path: path_flipped(path, False)), ("Ruota 90°", path_rotated),
+                              ("Cancella", lambda path: [])):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, function=action: self.transform_path(function))
+            tools.addWidget(button)
+        layout.addRow(tools)
+
+    def _path_changed(self) -> None:
+        if self.cue is not None and self._loading == False:
+            self.cue.params["path"] = [list(point) for point in self.path_canvas.path]
+            self.changed.emit()
+
+    def transform_path(self, function) -> None:
+        if self.cue is None:
+            return
+        self.path_canvas.path = function(self.path_canvas.path)
+        self.path_canvas.update()
+        self._path_changed()
 
     def _after_load(self) -> None:
+        self.path_canvas.path = [list(point) for point in self.cue.params.get("path", [])]
+        self.path_canvas.update()
         self.curve.load(self.cue)
         for widget in (self.fade_from, self.fade_to, self.fps, self.number_type, self.curve):
             widget.setEnabled(int(self.cue.params.get("fade_type", 0)) != 0)

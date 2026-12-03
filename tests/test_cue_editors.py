@@ -270,3 +270,27 @@ def test_geometry_video_stile_layer_e_rotazione():
     assert quaternion_to_euler(euler_to_quaternion(10.0, 20.0, 30.0)) == pytest.approx((10.0, 20.0, 30.0), abs=1e-6)
     editor.mode.setCurrentIndex(1)
     assert cue.params["fill_stage"] == False and editor.style.isEnabled() == False
+
+
+def test_percorso_2d_del_network_cue():
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from showsuite.ui.cue_message_editors import NetworkEditor, path_flipped, path_reversed, path_rotated
+    workspace = Workspace("N")
+    cue = workspace.new_cue("network")
+    editor = NetworkEditor()
+    editor.load(cue)
+    canvas = editor.path_canvas
+    canvas.resize(200, 200)
+    for x, y in ((100, 100), (150, 50)):
+        point = QPointF(x, y)
+        canvas.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, point, point, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        canvas.mouseReleaseEvent(QMouseEvent(QEvent.MouseButtonRelease, point, point, Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+    assert cue.params["path"] == [[0.0, 0.0], [50.0, 50.0]]
+    editor.transform_path(path_reversed)
+    assert cue.params["path"] == [[50.0, 50.0], [0.0, 0.0]]
+    assert path_flipped([[0, 0], [10, 5]], True) == [[10, 0], [0, 5]]
+    assert path_rotated([[0.0, 0.0], [10.0, 0.0]]) == [[5.0, 5.0], [5.0, -5.0]]
+    right = QPointF(100, 100)
+    canvas.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, right, right, Qt.RightButton, Qt.RightButton, Qt.NoModifier))
+    assert cue.params["path"] == [[50.0, 50.0]]

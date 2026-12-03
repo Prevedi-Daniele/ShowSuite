@@ -268,3 +268,34 @@ def test_timecode_avvio_in_ritardo_per_cue_ancora_in_corso():
     assert fired == [still_running]
     assert abs(runtime.status(still_running)["action_elapsed"] - 10.0) < 0.5
     assert runtime.is_active(already_over) == False
+
+
+def test_network_token_v_x_y_del_manuale():
+    workspace, runtime, api, hub = setup_runtime()
+    one = workspace.new_cue(TYPE_NETWORK)
+    one.params.update({"message": "/level #v#", "network_patch": 1, "fade_type": 1, "fade_from": 0.0, "fade_to": 4.0,
+                       "fps": 10, "curve": {"type": "linear", "intensity": 0.5, "rising": [], "falling": []}})
+    one.duration = 1.0
+    runtime.start_cue(one)
+    runtime.advance(1.05)
+    assert decode_packet(hub.network_sent[-1][3])[0] == ("/level", [4.0])
+    hub.network_sent.clear()
+    two = workspace.new_cue(TYPE_NETWORK)
+    two.params.update({"message": "/pos #x# #y#", "network_patch": 1, "fade_type": 2, "fps": 10, "number_type": 0,
+                       "path": [[0.0, 0.0], [10.0, 20.0]]})
+    two.duration = 1.0
+    runtime.start_cue(two)
+    runtime.advance(1.05)
+    assert decode_packet(hub.network_sent[-1][3])[0] == ("/pos", [10, 20])
+
+
+def test_network_resend_ripete_il_messaggio():
+    workspace, runtime, api, hub = setup_runtime()
+    cue = workspace.new_cue(TYPE_NETWORK)
+    cue.params.update({"message": "/ping 1", "network_patch": 1, "fade_type": 3, "fps": 10})
+    cue.duration = 1.0
+    runtime.start_cue(cue)
+    for _ in range(53):
+        runtime.advance(0.02)
+    assert 10 <= len(hub.network_sent) <= 12
+    assert all(decode_packet(item[3])[0] == ("/ping", [1]) for item in hub.network_sent)

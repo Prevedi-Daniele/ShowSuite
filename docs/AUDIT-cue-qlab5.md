@@ -131,3 +131,11 @@ Mancano: UI per modificare questi due campi e gli altri dello stage (Video Stage
 ## Video Stage Editor (6.5) — aggiunto
 Prima le regioni degli stage si potevano modificare solo come testo JSON nella finestra Patch. Ora File → **Video Stage Editor…** (`ui/cue_video_stage_editor.py`): stage (nuovo/elimina, nome, dimensioni con Resize che mantiene proporzioni e/o scala le regioni, layer, keep rendering, maschera), canvas con regioni da spostare/ridimensionare/disegnare con aggancio magnetico ai bordi dello stage, al centro e alle altre regioni (Ctrl lo disattiva), parametri della regione (posizione, dimensioni, edge blend per lato, gamma di tutto lo stage, coordinate dal centro) e assegnazione della route. Verificato con screenshot e 4 test.
 Ancora mancanti: scheda Warping a griglia, griglia di allineamento per regione, miniature, menu "Stage with output/partial output/Multi-Output", Monitor dello stage, layer fra stage sullo stesso dispositivo (il campo `layer` è salvato ma il compositor non lo usa), uscite NDI/Syphon.
+
+## Capitolo 8.8 (Network cue) — verifica
+Trovato e corretto:
+- I token del manuale `#v#` (fade 1D) e `#x#`/`#y#` (fade 2D) **non funzionavano**: il motore sostituiva solo `$1`/`$2` (e il parser delle query `#...#` li consumava). Ora funzionano entrambi.
+- Mancava la modalità **Resend** (stesso messaggio ripetuto a N fps per tutta la durata): aggiunta (`fade_type` 3).
+- Il fade 2D non aveva un editor del percorso: aggiunto canvas (clic = punto, trascina = sposta, clic destro = elimina) con Inverti, Specchio orizz./vert., Ruota 90°, Cancella. Mancano ancora strumento cerchio, selezione a riquadro, menu di allineamento degli assi, aiuto con le scorciatoie.
+Già a posto: OSC/UDP/TCP, formattazione OSC con virgolette e interi/float, query, fps, curve.
+Non fatto: le ~70 descrizioni di dispositivi di rete (Eos, grandMA3, X32, PJLink, ecc.) con menu di comandi dedicati; \T \F \I \N come argomenti OSC da verificare.

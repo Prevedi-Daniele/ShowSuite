@@ -144,15 +144,22 @@ def unescape_text(text: str) -> bytes:
     return text.encode("utf-8").decode("unicode_escape").encode("latin-1", errors="replace")
 
 
+FADE_RESEND = 3  # "Resend": lo stesso messaggio ripetuto a fps per tutta la durata (manuale 8.8)
+
+
 class NetworkHandler(ActionHandler):
     def __init__(self, hub: OutputHub):
         self.hub = hub
 
     def _format_message(self, runtime: Runtime, cue: Cue, text: str, values: list | None) -> tuple[str, bytes, list, str]:
-        text = substitute_queries(text, self.hub.api, runtime)
         if values is not None:
             for index, value in enumerate(values):
                 text = text.replace("$%d" % (index + 1), self._format_number(cue, value))
+            # Token del manuale: #v# per il fade 1D, #x# e #y# per il fade 2D
+            text = text.replace("#v#", self._format_number(cue, values[0])).replace("#x#", self._format_number(cue, values[0]))
+            if len(values) > 1:
+                text = text.replace("#y#", self._format_number(cue, values[1]))
+        text = substitute_queries(text, self.hub.api, runtime)
         kind = cue.params.get("message_kind", "osc")
         if kind == "osc":
             address, arguments = parse_plain_text(text)
@@ -180,10 +187,12 @@ class NetworkHandler(ActionHandler):
             self._send(runtime, cue, self._values(runtime, state, 0.0))
             state.network_next = 1.0 / max(1, int(cue.params.get("fps", 30)))
 
-    def _values(self, runtime: Runtime, state: CueState, position: float) -> list:
+    def _values(self, runtime: Runtime, state: CueState, position: float) -> list | None:
         cue = state.cue
         params = cue.params
         fade_type = int(params.get("fade_type", 0))
+        if fade_type == FADE_RESEND:
+            return None
         curve = params.get("curve")
         shaped = curves.interpolate(0.0, 1.0, position, curve)
         if fade_type == 1:
