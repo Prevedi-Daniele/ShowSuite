@@ -9,6 +9,7 @@ implementati), Camera usa cv2.VideoCapture. Riproduzione NON provata su proietto
 from __future__ import annotations
 
 import math
+import os
 
 import cv2
 import numpy as np
@@ -108,24 +109,89 @@ class MediaSource:
             self.capture.release()
 
 
+_FONT_CACHE: dict = {}
+
+
+def find_font(family: str, size: int, bold: bool, italic: bool):
+    """Cerca il carattere nel sistema con fontconfig (fc-match) se c'è; altrimenti usa quello incluso in Pillow."""
+    from PIL import ImageFont
+    key = (family, size, bold, italic)
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    font = None
+    pattern = family + (":bold" if bold == True else "") + (":italic" if italic == True else "")
+    try:
+        import subprocess
+        result = subprocess.run(["fc-match", "-f", "%{file}", pattern], capture_output=True, text=True, timeout=3)
+        if result.returncode == 0 and result.stdout.strip() != "":
+            font = ImageFont.truetype(result.stdout.strip(), size)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        font = None
+    if font is None:
+        font = ImageFont.load_default(size)
+    _FONT_CACHE[key] = font
+    return font
+
+
+def wrap_text(draw, text: str, font, width: int) -> list[str]:
+    """Va a capo alle parole in modo che ogni riga stia nella larghezza fissa (0 = nessun limite)."""
+    lines = []
+    for paragraph in text.split("\n"):
+        if width <= 0:
+            lines.append(paragraph)
+            continue
+        current = ""
+        for word in paragraph.split(" "):
+            candidate = word if current == "" else current + " " + word
+            if draw.textlength(candidate, font=font) <= width or current == "":
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines
+
+
 def render_text(cue: Cue) -> np.ndarray:
+    """Disegna il testo come immagine RGBA (manuale 6.4): carattere, corpo, grassetto/corsivo, colore, sfondo,
+    allineamento sinistra/centro/destra/giustificato, larghezza fissa e interlinea. Stile unico per tutto il testo
+    (il manuale ammette stili diversi nello stesso cue: non supportato)."""
+    from PIL import Image, ImageDraw
     fmt = cue.params.get("format", {})
-    lines = str(cue.params.get("text", "")).split("\n")
-    size = float(fmt.get("font_size", 48.0))
-    scale = size / 30.0
-    thickness = max(1, int(scale * 1.5)) if fmt.get("bold", False) else max(1, int(scale))
-    color = [int(255 * channel) for channel in fmt.get("color", [1.0, 1.0, 1.0, 1.0])]
-    widths = []
-    height = int(size * 1.4)
-    for line in lines:
-        (width, _), _ = cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
-        widths.append(width)
-    canvas = np.zeros((height * max(1, len(lines)) + 10, max(widths + [10]) + 20, 4), dtype=np.uint8)
+    size = max(4, int(float(fmt.get("font_size", 48.0))))
+    font = find_font(str(fmt.get("font_family", "Sans")), size, bool(fmt.get("bold", False)),
+                     bool(fmt.get("italic", False)))
+    measure = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    fixed_width = int(cue.params.get("fixed_width", 0))
+    lines = wrap_text(measure, str(cue.params.get("text", "")), font, fixed_width)
+    ascent, descent = font.getmetrics()
+    line_height = int((ascent + descent) * float(fmt.get("line_spacing", 1.0)))
+    widest = max([int(measure.textlength(line, font=font)) for line in lines] + [1])
+    width = fixed_width if fixed_width > 0 else widest + 4
+    height = max(1, line_height * len(lines) + 4)
+    background = [int(255 * channel) for channel in fmt.get("background_color", [0.0, 0.0, 0.0, 0.0])]
+    image = Image.new("RGBA", (width, height), tuple(background))
+    draw = ImageDraw.Draw(image)
+    color = tuple(int(255 * channel) for channel in fmt.get("color", [1.0, 1.0, 1.0, 1.0]))
+    alignment = fmt.get("alignment", "center")
     for index, line in enumerate(lines):
-        offset = (canvas.shape[1] - widths[index]) // 2 if fmt.get("alignment", "center") == "center" else 10
-        cv2.putText(canvas, line, (offset, int(size * 1.1) + index * height), cv2.FONT_HERSHEY_SIMPLEX, scale,
-                    (color[0], color[1], color[2], 255), thickness, cv2.LINE_AA)
-    return canvas
+        line_width = draw.textlength(line, font=font)
+        words = line.split(" ")
+        if alignment == "justified" and len(words) > 1 and index < len(lines) - 1 and fixed_width > 0:
+            gap = (width - sum(draw.textlength(word, font=font) for word in words)) / (len(words) - 1)
+            x_position = 0.0
+            for word in words:
+                draw.text((x_position, 2 + index * line_height), word, font=font, fill=color)
+                x_position = x_position + draw.textlength(word, font=font) + gap
+            continue
+        if alignment == "center":
+            x_position = (width - line_width) / 2
+        elif alignment == "right":
+            x_position = width - line_width - 2
+        else:
+            x_position = 2
+        draw.text((x_position, 2 + index * line_height), line, font=font, fill=color)
+    return np.asarray(image, dtype=np.uint8).copy()
 
 
 def blend(destination: np.ndarray, source_rgb: np.ndarray, alpha: np.ndarray, mode: str) -> np.ndarray:
@@ -157,6 +223,31 @@ class VideoCompositor(ActionHandler):
     def install(self) -> None:
         for cue_type in (TYPE_VIDEO, TYPE_CAMERA, TYPE_TEXT):
             self.runtime.register_handler(cue_type, self)
+        self.rendered_stages: set = set()
+        self.mask_cache: dict = {}
+        self.runtime.listeners.append(self._on_event)
+
+    def _on_event(self, name: str, cue, data) -> None:
+        if name == "panic_all":
+            self.rendered_stages.clear()
+
+    def _stage_mask(self, mask, width: int, height: int):
+        """Maschera dello stage: immagine (ricaricata se il file cambia) o array; nero = nascosto, bianco = visibile."""
+        if isinstance(mask, str):
+            try:
+                stamp = os.path.getmtime(mask)
+            except OSError:
+                return None
+            cached = self.mask_cache.get(mask)
+            if cached is None or cached[0] != stamp:
+                image = cv2.imread(mask, cv2.IMREAD_GRAYSCALE)
+                self.mask_cache[mask] = (stamp, image)
+            image = self.mask_cache[mask][1]
+        else:
+            image = np.asarray(mask, dtype=np.uint8)
+        if image is None:
+            return None
+        return cv2.resize(image, (width, height))
 
     # --- handler ---
     def _source_for(self, cue: Cue) -> MediaSource | None:
@@ -204,11 +295,22 @@ class VideoCompositor(ActionHandler):
         stage = self.stage_definition(number)
         width, height = int(stage["width"]), int(stage["height"])
         canvas = np.zeros((height, width, 4), dtype=np.uint8)
-        canvas[..., 3] = 255
-        for cue, elapsed in self.active_layers():
-            if int(self.runtime.get_param(cue, "stage", 1)) != number:
-                continue
+        drawn = [(cue, elapsed) for cue, elapsed in self.active_layers()
+                 if int(self.runtime.get_param(cue, "stage", 1)) == number]
+        # "Keep rendering between cues": senza cue in riproduzione lo stage è trasparente (si vede il desktop),
+        # a meno che l'opzione sia attiva e lo stage abbia già mostrato qualcosa (fino a Panic All)
+        if len(drawn) > 0:
+            self.rendered_stages.add(number)
+        if len(drawn) > 0 or (stage.get("keep_rendering", False) == True and number in self.rendered_stages):
+            canvas[..., 3] = 255
+        for cue, elapsed in drawn:
             self._draw_layer(canvas, cue, elapsed)
+        mask = stage.get("mask")
+        if mask is not None and canvas[..., 3].max() > 0:
+            mask_image = self._stage_mask(mask, width, height)
+            if mask_image is not None:
+                canvas[..., :3] = (canvas[..., :3].astype(np.float32) * (mask_image[..., None] / 255.0)).astype(np.uint8)
+                canvas[..., 3] = (canvas[..., 3].astype(np.float32) * (mask_image / 255.0)).astype(np.uint8)
         return canvas
 
     def _layer_frame(self, cue: Cue, elapsed: float) -> np.ndarray | None:

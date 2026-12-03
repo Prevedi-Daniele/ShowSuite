@@ -105,3 +105,54 @@ def test_stile_fill_copre_lo_stage_mentre_fit_no(tmp_path):
     cue.params["fill_style"] = "fill"
     covered = compositor.render_stage(1)
     assert tuple(covered[100, 20, :3]) == (255, 0, 0)
+
+
+def test_maschera_di_stage_e_keep_rendering(tmp_path):
+    workspace, runtime, compositor, sink, cue = setup(tmp_path)
+    stage = workspace.patches["video_stage"][0]
+    # senza cue in riproduzione lo stage è trasparente
+    assert compositor.render_stage(1)[100, 100, 3] == 0
+    mask = np.zeros((200, 400), dtype=np.uint8)
+    mask[:, 200:] = 255
+    stage["mask"] = mask
+    runtime.start_cue(cue)
+    shown = compositor.render_stage(1)
+    assert shown[100, 100, 0] == 0 and shown[100, 300, 0] == 255
+    runtime.stop_cue(cue)
+    runtime.update()
+    stage["mask"] = None
+    assert compositor.render_stage(1)[100, 100, 3] == 0
+    stage["keep_rendering"] = True
+    assert compositor.render_stage(1)[100, 100, 3] == 255
+    runtime.panic_all()
+    assert compositor.render_stage(1)[100, 100, 3] == 0
+
+
+def test_testo_allineamento_larghezza_fissa_sfondo_e_interlinea():
+    from showsuite.cue.video import render_text
+    workspace = Workspace("T")
+    cue = workspace.new_cue(TYPE_TEXT)
+    cue.params["text"] = "Ciao"
+    cue.params["format"]["font_size"] = 40.0
+    cue.params["fixed_width"] = 400
+    cue.params["format"]["background_color"] = [0.0, 0.0, 1.0, 1.0]
+    images = {}
+    for alignment in ("left", "center", "right"):
+        cue.params["format"]["alignment"] = alignment
+        images[alignment] = render_text(cue)
+        assert images[alignment].shape[1] == 400
+        assert tuple(images[alignment][0, 399]) == (0, 0, 255, 255)
+
+    def first_white_column(image):
+        return int(np.argmax((image[..., 0] > 200).any(axis=0)))
+    assert first_white_column(images["left"]) < first_white_column(images["center"]) < first_white_column(images["right"])
+    cue.params["text"] = "uno due tre quattro cinque sei sette otto nove dieci"
+    wrapped = render_text(cue)
+    cue.params["fixed_width"] = 0
+    single = render_text(cue)
+    assert wrapped.shape[0] > single.shape[0] and single.shape[1] > 400
+    cue.params["format"]["line_spacing"] = 2.0
+    cue.params["text"] = "a\nb"
+    spaced = render_text(cue)
+    cue.params["format"]["line_spacing"] = 1.0
+    assert spaced.shape[0] > render_text(cue).shape[0]
