@@ -643,6 +643,7 @@ class CueWindow(QMainWindow):
         file_menu.addAction("Impostazioni workspace…", self.open_settings)
         file_menu.addAction("Patch…", self.open_patches)
         file_menu.addAction("Audio Map Editor…", self.open_audio_map_editor)
+        file_menu.addAction("Video Stage Editor…", self.open_video_stage_editor)
         view_menu = self.menuBar().addMenu("Vista")
         view_menu.addAction("Active Cues", lambda: self._show_tool("active"))
         view_menu.addAction("Avvisi", lambda: self._show_tool("warnings"))
@@ -1157,6 +1158,16 @@ class CueWindow(QMainWindow):
         if existing is None or existing.workspace is not self.workspace:
             existing = AudioMapEditor(self.workspace)
             self.tool_windows["audiomap"] = existing
+        existing.reload()
+        existing.show()
+        existing.raise_()
+
+    def open_video_stage_editor(self) -> None:
+        from .cue_video_stage_editor import VideoStageEditor
+        existing = self.tool_windows.get("videostage")
+        if existing is None or existing.workspace is not self.workspace:
+            existing = VideoStageEditor(self.workspace)
+            self.tool_windows["videostage"] = existing
         existing.reload()
         existing.show()
         existing.raise_()
