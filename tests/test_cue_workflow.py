@@ -110,3 +110,15 @@ def test_livelli_e_forme_di_fade():
     assert workflow.set_levels_from_target(workspace, fade) == True
     assert fade.params["levels"] == {"main": -6.0}
     assert workflow.set_levels_from_target(workspace, wait) == False
+
+
+def test_group_rotto_se_un_figlio_e_rotto():
+    from showsuite.cue.engine import ManualClock, Runtime
+    workspace = Workspace("G")
+    group = workspace.new_cue("group")
+    child = workspace.new_cue("fade", parent=group)
+    runtime = Runtime(workspace, ManualClock())
+    assert runtime.broken_reason(child) != ""
+    assert runtime.broken_reason(group) == "un cue nel Group è rotto"
+    workspace.delete_cue(child)
+    assert runtime.broken_reason(group) == ""

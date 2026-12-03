@@ -42,11 +42,14 @@ class TimelineEditor(QWidget):
         self.playhead: float | None = None
         self.drag_child: Cue | None = None
         self.drag_offset = 0.0
+        self.selected_children: list[Cue] = []
         self.setMinimumHeight(RULER_HEIGHT + TRACK_HEIGHT * 3)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
 
     def load(self, group: Cue | None) -> None:
         self.group = group
+        self.selected_children = []
         height = RULER_HEIGHT + TRACK_HEIGHT * max(3, len(group.children) if group is not None else 3) + 4
         self.setMinimumHeight(height)
         self.update()
@@ -90,10 +93,35 @@ class TimelineEditor(QWidget):
         self.changed.emit()
         self.update()
 
+    def nudge(self, seconds: float) -> None:
+        """Sposta i cue selezionati sommando `seconds` al pre-wait (manuale 2.9: ⌥← / ⌥→, con ⇧ passi da 0,01 s)."""
+        for child in self.selected_children:
+            child.pre_wait = round(max(0.0, child.pre_wait + seconds), 3)
+        if len(self.selected_children) > 0:
+            self.changed.emit()
+            self.update()
+
+    def keyPressEvent(self, event) -> None:
+        if event.modifiers() & Qt.AltModifier and event.key() in (Qt.Key_Left, Qt.Key_Right):
+            step = 0.01 if event.modifiers() & Qt.ShiftModifier else 0.1
+            self.nudge(step if event.key() == Qt.Key_Right else 0.0 - step)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     # --- mouse ---
     def mousePressEvent(self, event) -> None:
         child, rect = self.child_at(event.position().x(), event.position().y())
         if child is not None and event.button() == Qt.LeftButton:
+            if event.modifiers() & Qt.ControlModifier:
+                if child in self.selected_children:
+                    self.selected_children.remove(child)
+                else:
+                    self.selected_children.append(child)
+            else:
+                self.selected_children = [child]
+            self.setFocus()
+            self.update()
             self.drag_child = child
             self.drag_offset = event.position().x() - rect.left()
 

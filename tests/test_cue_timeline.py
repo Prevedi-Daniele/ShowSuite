@@ -98,3 +98,25 @@ def test_playhead_segue_il_tempo_reale_del_gruppo():
     editor.refresh_playhead(runtime)
     assert editor.playhead is not None
     assert abs(editor.playhead - 2.0) < 0.2
+
+
+def test_nudge_e_selezione_nella_timeline():
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from showsuite.cue.model import TYPE_GROUP, TYPE_NETWORK
+    from showsuite.ui.cue_timeline import TimelineEditor
+    workspace = Workspace("T")
+    group = workspace.new_cue(TYPE_GROUP)
+    group.params["group_mode"] = GROUP_TIMELINE
+    first = workspace.new_cue(TYPE_NETWORK, parent=group)
+    second = workspace.new_cue(TYPE_NETWORK, parent=group)
+    editor = TimelineEditor()
+    editor.load(group)
+    editor.selected_children = [first]
+    editor.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.AltModifier))
+    editor.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.AltModifier | Qt.ShiftModifier))
+    assert abs(first.pre_wait - 0.11) < 1e-9 and second.pre_wait == 0.0
+    editor.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.AltModifier))
+    assert first.pre_wait == 0.01
+    editor.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.AltModifier))
+    assert first.pre_wait == 0.0

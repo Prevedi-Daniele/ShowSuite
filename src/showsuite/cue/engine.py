@@ -310,7 +310,7 @@ class Runtime:
             return INFINITE
         return max(0.0, float(cue.duration))
 
-    def broken_reason(self, cue: Cue) -> str:
+    def broken_reason(self, cue: Cue, include_children: bool = True) -> str:
         cue_type = cue.cue_type
         if cue_type in (TYPE_AUDIO, TYPE_VIDEO, TYPE_MIDI_FILE):
             path = cue.params.get("file_target", "")
@@ -352,6 +352,10 @@ class Runtime:
                 duration = self.action_duration(cue)
                 if duration != INFINITE and duration <= crossfade and cue.cue_type not in INSTANT_TYPES:
                     return "figlio più corto del crossfade"
+        if cue_type == TYPE_GROUP and include_children == True:
+            for child in cue.children:
+                if self.broken_reason(child) != "":
+                    return "un cue nel Group è rotto"
         if cue_type == TYPE_GROUP and cue.group_mode() == GROUP_PLAYLIST:
             if cue.params.get("playlist_loop", False) == True:
                 has_duration = False
@@ -613,7 +617,7 @@ class Runtime:
         if state.preview == False and self.effective_continue(cue) == CONTINUE_AUTO_CONTINUE:
             state.post_wait_running = True
             state.post_wait_elapsed = 0.0
-        broken = self.broken_reason(cue)
+        broken = self.broken_reason(cue, include_children=False)
         state.virtual = broken != "" or cue.armed == False
         if cue.cue_type in (TYPE_AUDIO, TYPE_VIDEO) and broken == "":
             state.plan = self.make_plan(cue)

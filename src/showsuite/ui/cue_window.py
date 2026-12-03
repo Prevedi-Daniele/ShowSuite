@@ -542,6 +542,9 @@ class CueWindow(QMainWindow):
         self.list_tabs = QTabBar()
         self.list_tabs.currentChanged.connect(self._list_tab_changed)
         self.tree = QTreeWidget()
+        self._collapsed_ids: set = set()
+        self.tree.itemCollapsed.connect(lambda item: self._remember_collapse(item, True))
+        self.tree.itemExpanded.connect(lambda item: self._remember_collapse(item, False))
         self.tree.setColumnCount(9)
         self.tree.setHeaderLabels(["", "N.", "Nome", "Target", "Pre-wait", "Durata", "Post-wait", "Cont.", "Trigger"])
         header = self.tree.header()
@@ -642,6 +645,8 @@ class CueWindow(QMainWindow):
         view_menu.addAction("Workspace Status", self.open_status, QKeySequence("Ctrl+Shift+W"))
         view_menu.addAction("Override Controls", lambda: self._show_simple_tool("override"), QKeySequence("Ctrl+Shift+O"))
         view_menu.addAction("Timecode Status", lambda: self._show_simple_tool("timecode"))
+        view_menu.addAction("Comprimi tutti i Group", self.collapse_all_groups, QKeySequence("<"))
+        view_menu.addAction("Espandi tutti i Group", self.expand_all_groups, QKeySequence(">"))
         edit_find = self.menuBar().addMenu("Cerca")
         edit_find.addAction("Find…", self.open_find, QKeySequence("Ctrl+F"))
         edit_menu = self.menuBar().addMenu("Modifica")
@@ -687,12 +692,35 @@ class CueWindow(QMainWindow):
             self.stack.setCurrentWidget(self.tree)
             self._add_items(self.tree.invisibleRootItem(), container)
             self.tree.expandAll()
+            for identifier in self._collapsed_ids:
+                collapsed_item = self._items.get(identifier)
+                if collapsed_item is not None:
+                    collapsed_item.setExpanded(False)
         for identifier in selected:
             item = self._items.get(identifier)
             if item is not None:
                 item.setSelected(True)
         self._building = False
         self.update_status()
+
+    def _remember_collapse(self, item, collapsed: bool) -> None:
+        if self._building == True:
+            return
+        identifier = item.data(0, Qt.UserRole)
+        if collapsed == True:
+            self._collapsed_ids.add(identifier)
+        else:
+            self._collapsed_ids.discard(identifier)
+
+    def collapse_all_groups(self) -> None:
+        for identifier, item in self._items.items():
+            if item.childCount() > 0:
+                item.setExpanded(False)
+
+    def expand_all_groups(self) -> None:
+        for identifier, item in self._items.items():
+            if item.childCount() > 0:
+                item.setExpanded(True)
 
     def _add_items(self, parent_item, parent_cue: Cue) -> None:
         for cue in parent_cue.children:

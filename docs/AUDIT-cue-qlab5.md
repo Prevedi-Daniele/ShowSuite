@@ -96,3 +96,11 @@ Difetto trovato nell'audit: i tasti di `settings["keyboard_controls"]` (GO, Prev
 - Timecode lista: modi "On Start" e "On Stop" con freewheel già presenti. Mancava: i cue il cui trigger precede il lookback ma la cui durata li fa ancora suonare devono partire dal punto giusto (manuale 2.7). Corretto (`_fire_running_late`); "Load to time" ora vale anche per i cue senza media (Wait, Fade…). Test aggiunto.
 - Cart: griglia 1–15, niente Group, nessun auto-continue, Preview al posto di GO: già a posto. Resta da verificare a occhio: dimensione celle del Cart (Display Size) non implementata.
 - Non fatto: sidebar liste/cart con "Open in New Window" per ogni lista (da controllare), scheda Timecode della lista con pulsante View verso Timecode Status.
+
+## Capitoli 2.9 (Group) e 2.10 (sequenze) — verifica
+Trovato e corretto:
+- Un Group con un figlio rotto ora risulta rotto (prima no); il Group però continua a far partire i figli sani.
+- La lista cue riespandeva tutti i Group a ogni aggiornamento: ora ricorda i Group compressi; aggiunti Vista → Comprimi/Espandi tutti i Group (`<` / `>`).
+- Timeline: aggiunta selezione dei figli (Ctrl per più) e nudge ⌥←/⌥→ (0,1 s) e ⇧⌥ (0,01 s) sul pre-wait.
+Già a posto: modi Group, Playlist (shuffle, loop, crossfade, second trigger), Start Random round robin, auto-continue/follow, trigger che non spostano il playhead, cue disarmati nelle sequenze.
+Mancano nella Timeline: trim, slip, scala per cue, pin, snap alle guide, zoom con scorciatoie, slice/curve disegnate, shuffle in corsivo nella lista.
