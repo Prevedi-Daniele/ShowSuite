@@ -237,7 +237,13 @@ class VideoCompositor(ActionHandler):
         scale_x, scale_y = [float(value) for value in get("scale", [1.0, 1.0])]
         base_x = base_y = 1.0
         if get("fill_stage", True) == True:
-            if get("preserve_aspect_ratio", True) == True:
+            style = get("fill_style", "")
+            if style == "":
+                style = "fit" if get("preserve_aspect_ratio", True) == True else "stretch"
+            if style == "fill":
+                cover = max(stage_width / source_width, stage_height / source_height)
+                base_x = base_y = cover
+            elif style == "fit":
                 fit = min(stage_width / source_width, stage_height / source_height)
                 base_x = base_y = fit
             else:

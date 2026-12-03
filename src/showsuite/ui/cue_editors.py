@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..cue.model import Cue
@@ -682,4 +682,133 @@ class VideoEffectsEditor(QWidget):
         except ValueError:
             self._show_parameters(row)
             return
+        self.changed.emit()
+
+
+def euler_to_quaternion(x_degrees: float, y_degrees: float, z_degrees: float) -> list:
+    """Rotazioni attorno a X, Y, Z (in gradi, applicate nell'ordine Z·Y·X) → quaternione [w, x, y, z]."""
+    import math
+    half_x = math.radians(x_degrees) / 2.0
+    half_y = math.radians(y_degrees) / 2.0
+    half_z = math.radians(z_degrees) / 2.0
+    cx, sx = math.cos(half_x), math.sin(half_x)
+    cy, sy = math.cos(half_y), math.sin(half_y)
+    cz, sz = math.cos(half_z), math.sin(half_z)
+    return [cx * cy * cz + sx * sy * sz, sx * cy * cz - cx * sy * sz, cx * sy * cz + sx * cy * sz,
+            cx * cy * sz - sx * sy * cz]
+
+
+def quaternion_to_euler(quaternion: list) -> tuple:
+    import math
+    w, x, y, z = [float(value) for value in quaternion]
+    x_angle = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    y_angle = math.asin(max(-1.0, min(1.0, 2.0 * (w * y - z * x))))
+    z_angle = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return math.degrees(x_angle), math.degrees(y_angle), math.degrees(z_angle)
+
+
+LAYER_TOP = 1000
+LAYER_BOTTOM = -1
+
+
+class VideoGeometryEditor(QWidget):
+    """Scheda Geometry di Video/Camera/Text (manuale 6.2): Fill Stage (Fit/Fill/Stretch) o Custom, opacità, smooth,
+    layer (bottom, 1-999, top), fusione, stage, posizione, scala, crop, rotazione 3D (angoli di Eulero)."""
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.cue: Cue | None = None
+        self._loading = False
+        form = QFormLayout(self)
+        self.mode = QComboBox()
+        self.mode.addItems(["Fill Stage", "Custom"])
+        self.style = QComboBox()
+        self.style.addItems(["Fit", "Fill", "Stretch"])
+        self.opacity = QDoubleSpinBox()
+        self.opacity.setRange(0.0, 1.0)
+        self.opacity.setSingleStep(0.05)
+        self.smooth = QCheckBox("Smooth")
+        self.layer = QSpinBox()
+        self.layer.setRange(LAYER_BOTTOM, LAYER_TOP)
+        self.layer.setSpecialValueText("bottom")
+        self.layer.setToolTip("-1 = bottom, 1-999, 1000 = top")
+        self.blend = QComboBox()
+        self.blend.addItems(["normal", "add", "multiply", "screen"])
+        self.stage = QSpinBox()
+        self.stage.setRange(0, 999)
+        self.stage.setSpecialValueText("(unpatched)")
+        self.spins = {}
+        for key, label in (("translation_x", "Posizione X"), ("translation_y", "Posizione Y"), ("scale_x", "Scala X"),
+                           ("scale_y", "Scala Y"), ("rotation_x", "Rotazione X"), ("rotation_y", "Rotazione Y"),
+                           ("rotation_z", "Rotazione Z"), ("crop_top", "Crop alto"), ("crop_bottom", "Crop basso"),
+                           ("crop_left", "Crop sinistra"), ("crop_right", "Crop destra")):
+            spin = QDoubleSpinBox()
+            spin.setRange(-100000.0, 100000.0)
+            spin.setDecimals(3)
+            self.spins[key] = spin
+        form.addRow("Modo", self.mode)
+        form.addRow("Stile", self.style)
+        form.addRow("Opacità", self.opacity)
+        form.addRow("", self.smooth)
+        form.addRow("Layer", self.layer)
+        form.addRow("Fusione", self.blend)
+        form.addRow("Stage", self.stage)
+        for key, spin in self.spins.items():
+            form.addRow(key.replace("_", " "), spin)
+        for widget in (self.mode, self.style, self.blend):
+            widget.currentIndexChanged.connect(self._write)
+        for widget in [self.opacity, self.layer, self.stage] + list(self.spins.values()):
+            widget.valueChanged.connect(self._write)
+        self.smooth.toggled.connect(self._write)
+
+    def load(self, cue: Cue | None) -> None:
+        self._loading = True
+        self.cue = cue
+        if cue is not None:
+            params = cue.params
+            self.mode.setCurrentIndex(0 if params.get("fill_stage", True) == True else 1)
+            style = params.get("fill_style", "")
+            if style == "":
+                style = "fit" if params.get("preserve_aspect_ratio", True) == True else "stretch"
+            self.style.setCurrentIndex(["fit", "fill", "stretch"].index(style))
+            self.style.setEnabled(self.mode.currentIndex() == 0)
+            self.opacity.setValue(float(params.get("opacity", 1.0)))
+            self.smooth.setChecked(bool(params.get("smooth", True)))
+            self.layer.setValue(int(params.get("layer", 0)))
+            self.blend.setCurrentText(str(params.get("blend_mode", "normal")))
+            self.stage.setValue(int(params.get("stage", 1)))
+            translation = params.get("translation", [0.0, 0.0])
+            scale = params.get("scale", [1.0, 1.0])
+            crop = params.get("crop", [0.0, 0.0, 0.0, 0.0])
+            rotation = quaternion_to_euler(params.get("quaternion", [1.0, 0.0, 0.0, 0.0]))
+            values = {"translation_x": translation[0], "translation_y": translation[1], "scale_x": scale[0],
+                      "scale_y": scale[1], "rotation_x": rotation[0], "rotation_y": rotation[1],
+                      "rotation_z": rotation[2], "crop_top": crop[0], "crop_bottom": crop[1], "crop_left": crop[2],
+                      "crop_right": crop[3]}
+            for key, value in values.items():
+                self.spins[key].setValue(float(value))
+        self._loading = False
+
+    def _write(self) -> None:
+        if self._loading == True or self.cue is None:
+            return
+        params = self.cue.params
+        params["fill_stage"] = self.mode.currentIndex() == 0
+        style = ["fit", "fill", "stretch"][self.style.currentIndex()]
+        params["fill_style"] = style
+        params["preserve_aspect_ratio"] = style != "stretch"
+        self.style.setEnabled(params["fill_stage"] == True)
+        params["opacity"] = float(self.opacity.value())
+        params["smooth"] = self.smooth.isChecked()
+        params["layer"] = int(self.layer.value())
+        params["blend_mode"] = self.blend.currentText()
+        params["stage"] = int(self.stage.value())
+        spins = self.spins
+        params["translation"] = [spins["translation_x"].value(), spins["translation_y"].value()]
+        params["scale"] = [spins["scale_x"].value(), spins["scale_y"].value()]
+        params["crop"] = [spins["crop_top"].value(), spins["crop_bottom"].value(), spins["crop_left"].value(),
+                          spins["crop_right"].value()]
+        params["quaternion"] = euler_to_quaternion(spins["rotation_x"].value(), spins["rotation_y"].value(),
+                                                   spins["rotation_z"].value())
         self.changed.emit()

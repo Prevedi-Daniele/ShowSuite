@@ -125,19 +125,24 @@ class Inspector(QWidget):
         self.params_editor = ParamEditor()
         self.params_editor.changed.connect(self.changed.emit)
         self.tabs.addTab(self.params_editor, "Parametri")
-        from .cue_editors import EnvelopeEditor, LevelsEditor, ObjectsEditor, SliceEditor, VideoEffectsEditor
+        from .cue_editors import EnvelopeEditor, LevelsEditor, ObjectsEditor, SliceEditor, VideoEffectsEditor, VideoGeometryEditor
         self.media_editors = {"Livelli": LevelsEditor(workspace), "Slice": SliceEditor(),
                               "Envelope": EnvelopeEditor(), "Oggetti": ObjectsEditor(workspace)}
         from .cue_message_editors import FadeEditor, MidiEditor, NetworkEditor
         self.type_editors = {"network": {"Network": NetworkEditor()}, "midi": {"MIDI": MidiEditor()},
                              "fade": {"Fade": FadeEditor()},
-                             "video": {"Effetti video": VideoEffectsEditor()}, "camera": {"Effetti video": VideoEffectsEditor()},
-                             "text": {"Effetti video": VideoEffectsEditor()}}
+                             "video": {"Geometry": VideoGeometryEditor(), "Effetti video": VideoEffectsEditor()},
+                             "camera": {"Geometry": VideoGeometryEditor(), "Effetti video": VideoEffectsEditor()},
+                             "text": {"Geometry": VideoGeometryEditor(), "Effetti video": VideoEffectsEditor()}}
         from .cue_timeline import TimelineEditor
         self.timeline_editor = TimelineEditor()
         self.timeline_editor.changed.connect(self._touch)
         for editor in self.media_editors.values():
             editor.changed.connect(self._touch)
+        for group in self.type_editors.values():
+            for editor in group.values():
+                if hasattr(editor, "changed") and isinstance(editor, VideoGeometryEditor):
+                    editor.changed.connect(self._touch)
         for group in self.type_editors.values():
             for editor in group.values():
                 editor.changed.connect(self._touch)

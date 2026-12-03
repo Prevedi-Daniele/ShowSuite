@@ -250,3 +250,23 @@ def test_livelli_silenzio_default_gang_e_trim():
     assert cue.params["trim_outputs"]["2"] == -3.0
     moved = workflow.gang_move(cue, "1/1", 20.0, -10.0)
     assert moved["1/1"] == 12.0 and moved["2/2"] == 12.0
+
+
+def test_geometry_video_stile_layer_e_rotazione():
+    from showsuite.ui.cue_editors import VideoGeometryEditor, euler_to_quaternion, quaternion_to_euler
+    workspace = Workspace("V")
+    cue = workspace.new_cue("video")
+    editor = VideoGeometryEditor()
+    editor.load(cue)
+    editor.style.setCurrentIndex(1)
+    assert cue.params["fill_style"] == "fill" and cue.params["preserve_aspect_ratio"] == True
+    editor.style.setCurrentIndex(2)
+    assert cue.params["preserve_aspect_ratio"] == False
+    editor.layer.setValue(1000)
+    editor.spins["rotation_z"].setValue(30.0)
+    assert cue.params["layer"] == 1000
+    angles = quaternion_to_euler(cue.params["quaternion"])
+    assert abs(angles[2] - 30.0) < 1e-6
+    assert quaternion_to_euler(euler_to_quaternion(10.0, 20.0, 30.0)) == pytest.approx((10.0, 20.0, 30.0), abs=1e-6)
+    editor.mode.setCurrentIndex(1)
+    assert cue.params["fill_stage"] == False and editor.style.isEnabled() == False

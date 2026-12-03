@@ -94,3 +94,14 @@ def test_warp_prospettico_della_regione(tmp_path):
     runtime.start_cue(cue)
     frame = compositor.render_routes()["Proiettore1"]
     assert frame[5, 10, 0] == 0 and frame[190, 10, 0] == 255
+
+
+def test_stile_fill_copre_lo_stage_mentre_fit_no(tmp_path):
+    workspace, runtime, compositor, sink, cue = setup(tmp_path, size=(200, 100))
+    cue.params["fill_style"] = "fit"
+    runtime.start_cue(cue)
+    fitted = compositor.render_stage(1)
+    assert fitted[100, 20, 0] == 0
+    cue.params["fill_style"] = "fill"
+    covered = compositor.render_stage(1)
+    assert tuple(covered[100, 20, :3]) == (255, 0, 0)
