@@ -144,3 +144,18 @@ def test_impostazioni_controlli_midi_osc_nel_dialogo():
     assert workspace.settings["osc_controls"] == {"preview": "/x/preview"}
     reopened = SettingsDialog(workspace)
     assert reopened.controls_table.item(0, 2).text() == "60"
+
+
+def test_impostazioni_msc_broadcast_nel_dialogo():
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_window import SettingsDialog
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    workspace = Workspace("B")
+    dialog = SettingsDialog(workspace)
+    dialog.msc_broadcast_enabled.setChecked(True)
+    dialog._add_broadcast_row({"patch": 2, "command_format": 32, "device_id": 53})
+    dialog.apply()
+    assert workspace.settings["msc_broadcast"] == {"enabled": True, "destinations": [
+        {"patch": 2, "command_format": 32, "device_id": 53}]}
+    assert SettingsDialog(workspace).msc_broadcast_table.rowCount() == 1

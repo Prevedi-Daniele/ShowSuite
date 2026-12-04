@@ -548,6 +548,24 @@ class SettingsDialog(QDialog):
             self.controls_table.setItem(row, 4, QTableWidgetItem(str(osc_map.get(command, ""))))
         controls_layout.addWidget(self.controls_table)
         tabs.addTab(controls_page, "Controlli")
+        broadcast_page = QWidget()
+        broadcast_layout = QVBoxLayout(broadcast_page)
+        broadcast = workspace.settings.get("msc_broadcast", {"enabled": False, "destinations": []})
+        self.msc_broadcast_enabled = QCheckBox("Abilita MSC broadcast")
+        self.msc_broadcast_enabled.setChecked(broadcast.get("enabled", False) == True)
+        broadcast_layout.addWidget(self.msc_broadcast_enabled)
+        self.msc_broadcast_table = QTableWidget(0, 3)
+        self.msc_broadcast_table.setHorizontalHeaderLabels(["Patch MIDI", "Formato comando", "Device ID"])
+        for destination in broadcast.get("destinations", []):
+            self._add_broadcast_row(destination)
+        broadcast_layout.addWidget(self.msc_broadcast_table)
+        add_button = QPushButton("Nuova destinazione")
+        add_button.clicked.connect(lambda: self._add_broadcast_row({"patch": 1, "command_format": 1, "device_id": 127}))
+        remove_button = QPushButton("Rimuovi selezionata")
+        remove_button.clicked.connect(lambda: self.msc_broadcast_table.removeRow(self.msc_broadcast_table.currentRow()))
+        broadcast_layout.addWidget(add_button)
+        broadcast_layout.addWidget(remove_button)
+        tabs.addTab(broadcast_page, "MSC Broadcast")
         passcodes = QWidget()
         self.passcode_edit = QPlainTextEdit(json.dumps(workspace.settings["passcodes"], indent=1))
         QVBoxLayout(passcodes).addWidget(self.passcode_edit)
@@ -556,6 +574,13 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _add_broadcast_row(self, destination: dict) -> None:
+        row = self.msc_broadcast_table.rowCount()
+        self.msc_broadcast_table.insertRow(row)
+        self.msc_broadcast_table.setItem(row, 0, QTableWidgetItem(str(destination.get("patch", 1))))
+        self.msc_broadcast_table.setItem(row, 1, QTableWidgetItem(str(destination.get("command_format", 1))))
+        self.msc_broadcast_table.setItem(row, 2, QTableWidgetItem(str(destination.get("device_id", 127))))
 
     def _editor_for(self, value):
         if isinstance(value, bool):
@@ -589,6 +614,16 @@ class SettingsDialog(QDialog):
             address = self.controls_table.item(row, 4).text().strip()
             if address != "":
                 osc_map[command] = address
+        destinations = []
+        for row in range(self.msc_broadcast_table.rowCount()):
+            try:
+                destinations.append({"patch": int(self.msc_broadcast_table.item(row, 0).text()),
+                                     "command_format": int(self.msc_broadcast_table.item(row, 1).text()),
+                                     "device_id": int(self.msc_broadcast_table.item(row, 2).text())})
+            except ValueError:
+                continue
+        self.workspace.settings["msc_broadcast"] = {"enabled": self.msc_broadcast_enabled.isChecked(),
+                                                    "destinations": destinations}
         self.workspace.settings["musical_midi_controls"] = midi_map
         self.workspace.settings["osc_controls"] = osc_map
         for key, editor in self.editors.items():

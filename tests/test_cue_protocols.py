@@ -402,3 +402,47 @@ def test_workspace_musical_midi_controls_and_osc_controls_and_msc_selection():
     assert runtime.is_running(third) == False
     manager.midi_in(bytes([0x92, 60, 100]))
     assert runtime.is_running(third) == True
+
+
+def test_msc_broadcast_destinations():
+    workspace, runtime, api, hub = setup_runtime()
+    workspace.patches["midi"] = [{"device": "uno"}, {"device": "due"}]
+    first = workspace.new_cue(TYPE_WAIT)
+    first.number = "7"
+    first.duration = 10
+    runtime.ensure_playheads()
+    workspace.settings["msc_broadcast"] = {"enabled": False, "destinations": [
+        {"patch": 1, "command_format": 1, "device_id": 9}, {"patch": 2, "command_format": 0x20, "device_id": 53}]}
+    runtime.go()
+    assert hub.midi_sent == []
+    runtime.panic_all()
+    workspace.settings["msc_broadcast"]["enabled"] = True
+    runtime.reset_workspace()
+    runtime.go()
+    sent = [(device, parse_msc(data)) for device, data in hub.midi_sent]
+    assert len(sent) >= 4
+    go_messages = [message for device, message in sent if message["command"] == 1]
+    assert go_messages[0]["q_number"] == "7" and go_messages[0]["device_id"] == 9
+    assert go_messages[1]["device_id"] == 53 and go_messages[1]["command_format"] == 0x20
+    runtime.panic_all()
+    assert any(message["command"] == 8 for device, message in [(d, parse_msc(x)) for d, x in hub.midi_sent])
+
+
+def test_timecode_trigger_real_time_e_freewheel_limitato():
+    from showsuite.cue.triggers import trigger_moment
+    assert trigger_moment({"time": "00:00:01:15", "real_time": True}, 1) == pytest.approx(1.015)
+    assert trigger_moment({"time": "00:00:01:15"}, 1) == pytest.approx(timecode_to_seconds(0, 0, 1, 15, 1))
+    workspace = Workspace("T")
+    container = workspace.active_list()
+    container.params.update({"timecode_sync": True, "timecode_format": 1, "timecode_stop_behavior": 2,
+                             "timecode_freewheel_time": 50.0})
+    cue = workspace.new_cue(TYPE_WAIT)
+    cue.duration = 100
+    cue.triggers["timecode"] = {"time": "00:00:01:500", "real_time": True}
+    runtime = Runtime(workspace, ManualClock())
+    manager = TriggerManager(runtime)
+    assert manager.timecode_input(container, 1.6, now=0.0) == [cue]
+    manager.timecode_check_signal(container, now=1.9)
+    assert runtime.is_running(cue)
+    manager.timecode_check_signal(container, now=2.5)
+    assert runtime.is_active(cue) == False

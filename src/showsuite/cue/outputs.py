@@ -61,6 +61,28 @@ class OutputHub:
         self.runtime.register_handler(TYPE_MIDI, MidiHandler(self))
         self.runtime.register_handler(TYPE_MIDI_FILE, MidiFileHandler(self))
         self.runtime.register_handler(TYPE_TIMECODE, TimecodeHandler(self))
+        self.runtime.listeners.append(self._msc_broadcast)
+
+    def _msc_broadcast(self, name: str, cue, data: dict) -> None:
+        """Show control broadcast MSC (manuale 8.7): GO con numero cue, ALL_OFF, RESET."""
+        broadcast = self.runtime.workspace.settings.get("msc_broadcast", {})
+        if broadcast.get("enabled", False) == False:
+            return
+        command = None
+        number = ""
+        if name == "start" and cue is not None and data.get("by_go", False) == True and data.get("audition", False) == False:
+            command = MSC_COMMANDS["GO"]
+            number = cue.number
+        elif name in ("panic_all", "stop_all", "hard_stop_all"):
+            command = MSC_COMMANDS["ALL_OFF"]
+        elif name == "reset_all":
+            command = MSC_COMMANDS["RESET"]
+        if command is None:
+            return
+        for destination in broadcast.get("destinations", []):
+            message = msc_message(int(destination.get("command_format", 1)), command,
+                                  int(destination.get("device_id", 127)), number)
+            self.send_midi(int(destination.get("patch", 1)), message, "mscOutput")
 
     def _overridden(self, key: str) -> bool:
         return self.runtime.workspace.settings["overrides"].get(key, True) == False

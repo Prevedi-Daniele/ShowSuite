@@ -161,3 +161,14 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
 - MSC STOP e LOAD senza numero agivano su tutte le cue / sul playhead: ora agiscono sulle cue selezionate, come da manuale.
 
 **Non fatto / approssimato**: pulsante "Capture" per catturare il messaggio MIDI/OSC (si digitano i valori a mano); controlli OSC solo a indirizzo esatto, senza argomenti; Note On velocity 0 con byte2 `any` fa doppio trigger (come QLab, voluto). Mai provato con hardware MIDI reale o MiniLab 3.
+
+## 8.6 Using Timecode / 8.7 Show Control Broadcast
+
+**Già presente**: sync per lista/cart, formato SMPTE, On Start (incluso lookback), On Stop, freewheel; broadcast OSC completo (`/listen`, `/ignore` con forme estese, `/eventFormat`, keep-alive, eventi go/auditionGo/start/stop/playhead e senza argomenti).
+
+**Difetti corretti**:
+- Broadcast MSC mancante: ora, con "MSC Broadcast" abilitato e destinazioni (patch MIDI, formato comando, device ID), vengono inviati GO col numero cue, ALL_OFF (Panic/Stop/HardStop All) e RESET (Reset All). Tab "MSC Broadcast" nelle impostazioni. Il GO in audition non viene trasmesso (scelta mia, il manuale non lo dice).
+- Trigger timecode "Real Time" (`h:m:s:millisecondi`) non supportato: aggiunto (`real_time` nel trigger, `trigger_moment`). Nell'editor dei trigger non c'è ancora il menu a tendina Timecode/Real Time: la chiave si imposta solo da file.
+- Freewheel ora limitato a 0–2 s.
+
+**Non fatto**: sorgente e canale di sync timecode scelti da UI (sorgente LTC reale da scheda audio non provata); nessuna prova su MTC/LTC hardware.

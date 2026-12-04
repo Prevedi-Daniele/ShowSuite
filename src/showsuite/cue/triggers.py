@@ -46,6 +46,14 @@ def match_midi_trigger(trigger: dict, data: bytes) -> bool:
     return match_byte(trigger.get("byte1", "any"), data[1]) and match_byte(trigger.get("byte2", "any"), byte2)
 
 
+def trigger_moment(trigger: dict, format_index: int) -> float:
+    """Istante del trigger timecode: `h:m:s:frame` oppure, con `real_time`, `h:m:s:millisecondi`."""
+    hours, minutes, seconds, last = parse_timecode_text(str(trigger.get("time", "0:0:0:0")))
+    if trigger.get("real_time", False) == True:
+        return hours * 3600.0 + minutes * 60.0 + seconds + last / 1000.0
+    return timecode_to_seconds(hours, minutes, seconds, last, format_index)
+
+
 class TriggerManager:
     def __init__(self, runtime: Runtime):
         self.runtime = runtime
@@ -302,8 +310,7 @@ class TriggerManager:
             trigger = cue.triggers.get("timecode")
             if not trigger:
                 continue
-            hours, minutes, seconds, frames = parse_timecode_text(str(trigger.get("time", "0:0:0:0")))
-            moment = timecode_to_seconds(hours, minutes, seconds, frames, format_index)
+            moment = trigger_moment(trigger, format_index)
             if moment >= low - 1e-9:
                 continue
             duration = self.runtime.action_duration(cue)
@@ -322,8 +329,7 @@ class TriggerManager:
             trigger = cue.triggers.get("timecode")
             if not trigger:
                 continue
-            hours, minutes, seconds, frames = parse_timecode_text(str(trigger.get("time", "0:0:0:0")))
-            moment = timecode_to_seconds(hours, minutes, seconds, frames, format_index)
+            moment = trigger_moment(trigger, format_index)
             above = moment >= low - 1e-9 if include_low == True else moment > low + 1e-9
             if above == True and moment <= high + 1e-9:
                 self._fire(cue, "timecode")
@@ -337,7 +343,7 @@ class TriggerManager:
         state = self.timecode_state.get(container.unique_id)
         if state is None or state["running"] == False:
             return
-        freewheel = float(container.params.get("timecode_freewheel_time", 0.0))
+        freewheel = min(2.0, max(0.0, float(container.params.get("timecode_freewheel_time", 0.0))))
         if now - state["last_arrival"] <= freewheel:
             return
         state["running"] = False
