@@ -151,3 +151,13 @@ Difetto trovato: le impostazioni Audition (7 categorie) esistevano nel modello m
 - Nuova scheda **Audition** nelle impostazioni del workspace.
 Non fatto: la finestra Audition video non è ancora una finestra Qt (il motore produce l'immagine); la scheda Audition del Light Dashboard non esiste (per le luci "scheda" equivale a nessun DMX); l'audio con patch alternativa è provato solo sul calcolo del canale iniziale.
 Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/template/Connect). Capitolo 3.5 (Monitor): manca per stage, ingressi video e mappe. 3.7 (Override) già presente.
+
+## 8.4 Using OSC / 8.5 Using MIDI & MSC
+
+**Fatto**: indirizzi `/cue/{x}`, `/cue/selected`, `/cue/playhead`, `/cue_id/{id}`; wildcard `? * [ ] [a-z] [!..] {a,b}`; MSC con device ID 0–126 e 127 (all-call), categorie Lighting/Sound/Video/All, comandi ALL_OFF, STANDBY±, SEQUENCE±, RESET (con/senza numero), GO, STOP (= pausa), RESUME, LOAD.
+
+**Difetti trovati e corretti**:
+- I controlli di workspace MIDI "musicali" (Note On/Off, Program Change, Control Change con byte `>N`, `<N`, `any`, canale) e i controlli OSC di Workspace Settings → Controls esistevano solo come chiavi di impostazione, mai usate: ora funzionano (`TriggerManager.run_control/_musical_control/osc_control`) e hanno un tab "Controlli" nelle impostazioni.
+- MSC STOP e LOAD senza numero agivano su tutte le cue / sul playhead: ora agiscono sulle cue selezionate, come da manuale.
+
+**Non fatto / approssimato**: pulsante "Capture" per catturare il messaggio MIDI/OSC (si digitano i valori a mano); controlli OSC solo a indirizzo esatto, senza argomenti; Note On velocity 0 con byte2 `any` fa doppio trigger (come QLab, voluto). Mai provato con hardware MIDI reale o MiniLab 3.

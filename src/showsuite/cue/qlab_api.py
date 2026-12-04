@@ -143,6 +143,7 @@ class Session:
 class QLabApi:
     def __init__(self, runtimes: list[Runtime] | None = None, monotonic=time.monotonic, bonjour_name: str = ""):
         self.runtimes: list[Runtime] = []
+        self.control_hook = None
         self.monotonic = monotonic
         self.sessions: dict[str, Session] = {}
         for runtime in runtimes or []:
@@ -302,6 +303,8 @@ class QLabApi:
         from .logs import format_arguments
         for runtime in self.runtimes:
             runtime.logs.add("osc_in", (address + " " + format_arguments(arguments)).strip())
+        if self.control_hook is not None:
+            self.control_hook(address)
         replies = self.process(address, arguments, session)
         for reply in replies:
             self._send_reply(client, session, reply)

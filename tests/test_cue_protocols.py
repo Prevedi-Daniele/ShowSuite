@@ -190,6 +190,7 @@ def test_msc_ricezione():
     assert runtime.is_running(first) and runtime.playhead() is second
     manager.midi_in(msc_message(16, 1, 127, "2"))
     assert runtime.is_running(second)
+    runtime.set_selection([first])
     manager.midi_in(msc_message(1, 2))
     assert runtime.status(first)["paused"] == True
     manager.midi_in(msc_message(1, 3))
@@ -373,3 +374,31 @@ def test_audition_audio_video_e_luci(tmp_path):
     # avviato normalmente mentre è in audition: riparte dalle uscite normali
     runtime.start_cue(cue)
     assert compositor.render_audition_windows() == {} and compositor.render_stage(1)[100, 100, 3] == 255
+
+
+def test_workspace_musical_midi_controls_and_osc_controls_and_msc_selection():
+    workspace, runtime, api, hub = setup_runtime()
+    first = workspace.new_cue(TYPE_WAIT)
+    second = workspace.new_cue(TYPE_WAIT)
+    first.duration = second.duration = 10
+    runtime.ensure_playheads()
+    manager = TriggerManager(runtime)
+    workspace.settings["use_musical_midi"] = True
+    workspace.settings["musical_midi_controls"] = {"go": {"status": "note_on", "byte1": "60", "byte2": ">0"}}
+    workspace.settings["osc_controls"] = {"go": "/my/go"}
+    manager.midi_in(bytes([0x90, 60, 0]))
+    assert runtime.is_running(first) == False
+    manager.midi_in(bytes([0x90, 60, 100]))
+    assert runtime.is_running(first) == True
+    assert manager.osc_control("/my/go") == True
+    assert runtime.is_running(second) == True
+    assert manager.osc_control("/other") == False
+    workspace.settings["midi_channel"] = 3
+    runtime.panic_all()
+    runtime.clock.advance(5)
+    third = workspace.new_cue(TYPE_WAIT)
+    runtime.set_playhead(third)
+    manager.midi_in(bytes([0x90, 60, 100]))
+    assert runtime.is_running(third) == False
+    manager.midi_in(bytes([0x92, 60, 100]))
+    assert runtime.is_running(third) == True

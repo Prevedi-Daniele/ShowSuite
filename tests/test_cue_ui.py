@@ -126,3 +126,21 @@ def test_impostazioni_audition_nel_dialogo():
     assert audition["midi"] == "unchanged"
     reopened = SettingsDialog(workspace)
     assert reopened.audition_editors["audio"][0].currentData() == "patch" and reopened.audition_editors["audio"][1].value() == 3
+
+
+def test_impostazioni_controlli_midi_osc_nel_dialogo():
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_window import SettingsDialog
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    workspace = Workspace("C")
+    dialog = SettingsDialog(workspace)
+    dialog.controls_table.cellWidget(0, 1).setCurrentIndex(dialog.controls_table.cellWidget(0, 1).findData("note_on"))
+    dialog.controls_table.item(0, 2).setText("60")
+    dialog.controls_table.item(0, 3).setText(">0")
+    dialog.controls_table.item(1, 4).setText("/x/preview")
+    dialog.apply()
+    assert workspace.settings["musical_midi_controls"] == {"go": {"status": "note_on", "byte1": "60", "byte2": ">0"}}
+    assert workspace.settings["osc_controls"] == {"preview": "/x/preview"}
+    reopened = SettingsDialog(workspace)
+    assert reopened.controls_table.item(0, 2).text() == "60"

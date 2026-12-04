@@ -93,6 +93,8 @@ class TriggerManager:
                 return fired
             if settings["overrides"].get("midiInput", True) == False:
                 return fired
+            if settings.get("use_musical_midi", False) == True:
+                self._musical_control(data)
             for cue in self._cues_with("midi"):
                 trigger = cue.triggers["midi"]
                 if match_midi_trigger(trigger, data):
@@ -110,6 +112,68 @@ class TriggerManager:
                 if (data[0] & 0xF0) in (0x80, 0x90) and trigger.get("status", "note_on") in ("note_on", "note_off"):
                     if match_byte(trigger.get("byte1", "any"), data[1]):
                         self.runtime.release_trigger(cue)
+
+    def selected_cues(self) -> list[Cue]:
+        found = []
+        for unique_id in self.runtime.selection:
+            cue = self.runtime.workspace.find_by_id(unique_id)
+            if cue is not None:
+                found.append(cue)
+        return found
+
+    def run_control(self, command: str) -> bool:
+        """Controlli di workspace (Settings > Controls) azionati da MIDI musicale o OSC."""
+        runtime = self.runtime
+        selected = self.selected_cues()
+        first = selected[0] if len(selected) > 0 else None
+        audition = runtime.workspace.settings.get("always_audition", False) == True
+        if command == "go":
+            runtime.go(audition=audition)
+        elif command == "preview":
+            runtime.preview(first, audition=audition)
+        elif command == "load":
+            for cue in selected:
+                runtime.load_cue(cue)
+        elif command == "panic":
+            for cue in selected:
+                runtime.panic_cue(cue)
+        elif command == "pause":
+            for cue in selected:
+                runtime.pause_cue(cue)
+        elif command == "pause_all":
+            runtime.pause_all()
+        elif command == "resume_all":
+            runtime.resume_all()
+        elif command == "panic_all":
+            runtime.panic_all()
+        else:
+            return False
+        return True
+
+    def _musical_control(self, data: bytes) -> None:
+        settings = self.runtime.workspace.settings
+        channel = int(settings.get("midi_channel", 0))
+        if channel > 0 and (data[0] & 0x0F) != channel - 1:
+            return
+        byte2 = data[2] if len(data) > 2 else 0
+        for command, mapping in settings.get("musical_midi_controls", {}).items():
+            if mapping.get("status", "") == "":
+                continue
+            status = VOICE_NAMES.get(mapping["status"], 0)
+            if (data[0] & 0xF0) != status:
+                continue
+            if match_byte(mapping.get("byte1", "any"), data[1]) == False:
+                continue
+            if status != 0xC0 and match_byte(mapping.get("byte2", "any"), byte2) == False:
+                continue
+            self.run_control(command)
+
+    def osc_control(self, address: str) -> bool:
+        for command, mapped in self.runtime.workspace.settings.get("osc_controls", {}).items():
+            if mapped != "" and mapped == address:
+                self.run_control(command)
+                return True
+        return False
 
     def _handle_msc(self, data: bytes) -> None:
         message = parse_msc(data)
@@ -132,7 +196,8 @@ class TriggerManager:
                 runtime.start_cue(target, origin=ORIGIN_TRIGGER)
         elif command == MSC_COMMANDS["STOP"]:
             if target is None:
-                runtime.pause_all()
+                for cue in self.selected_cues():
+                    runtime.pause_cue(cue)
             else:
                 runtime.pause_cue(target)
         elif command == MSC_COMMANDS["RESUME"]:
@@ -141,7 +206,11 @@ class TriggerManager:
             else:
                 runtime.resume_cue(target)
         elif command == MSC_COMMANDS["LOAD"]:
-            runtime.load_cue(target if target is not None else runtime.playhead())
+            if target is not None:
+                runtime.load_cue(target)
+            else:
+                for cue in self.selected_cues():
+                    runtime.load_cue(cue)
         elif command == MSC_COMMANDS["ALL_OFF"]:
             runtime.panic_all()
         elif command == MSC_COMMANDS["STANDBY_PLUS"]:

@@ -82,6 +82,7 @@ class Services:
         self.hub = OutputHub(runtime, self.api, midi_backend, live_network)
         self.hub.install()
         self.triggers = TriggerManager(runtime)
+        self.api.control_hook = self.triggers.osc_control
         self.mixer = None
         self.compositor = None
         self.osc_server = None

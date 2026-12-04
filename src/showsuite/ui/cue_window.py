@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
                                QInputDialog, QKeySequenceEdit, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSpinBox, QTabBar, QTabWidget, QToolBar, QTreeWidget,
+                               QPlainTextEdit, QPushButton, QSpinBox, QTabBar, QTabWidget, QTableWidget, QTableWidgetItem, QToolBar, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget, QAbstractItemView, QStackedWidget)
 
 from ..cue.engine import ManualClock, Runtime, SystemClock
@@ -465,6 +465,8 @@ class CartView(QWidget):
             button.setStyleSheet("background: %s;" % (STATE_COLORS["running"] if running else "#33363b"))
 
 
+WORKSPACE_CONTROLS = [("go", "GO"), ("preview", "Preview"), ("load", "Load"), ("panic", "Panic"), ("pause", "Pause"),
+                      ("pause_all", "Pause All"), ("resume_all", "Resume All"), ("panic_all", "Panic All")]
 AUDITION_CATEGORIES = [("audio", "Audio"), ("video", "Video"), ("midi", "MIDI"), ("mtc", "Timecode (MTC)"),
                        ("ltc", "Timecode (LTC)"), ("network", "Rete"), ("light", "Luci")]
 
@@ -523,6 +525,29 @@ class SettingsDialog(QDialog):
             self.audition_editors[category] = (mode, number)
             audition_form.addRow(label, row)
         tabs.addTab(audition_page, "Audition")
+        controls_page = QWidget()
+        controls_layout = QVBoxLayout(controls_page)
+        self.controls_table = QTableWidget(len(WORKSPACE_CONTROLS), 5)
+        self.controls_table.setHorizontalHeaderLabels(["Controllo", "MIDI", "Byte 1", "Byte 2", "Indirizzo OSC"])
+        midi_map = workspace.settings.get("musical_midi_controls", {})
+        osc_map = workspace.settings.get("osc_controls", {})
+        for row, (command, label) in enumerate(WORKSPACE_CONTROLS):
+            name_item = QTableWidgetItem(label)
+            name_item.setData(Qt.UserRole, command)
+            name_item.setFlags(Qt.ItemIsEnabled)
+            self.controls_table.setItem(row, 0, name_item)
+            mapping = midi_map.get(command, {})
+            status = QComboBox()
+            status.addItem("-", "")
+            for status_name in ("note_on", "note_off", "program_change", "control_change"):
+                status.addItem(status_name, status_name)
+            status.setCurrentIndex(max(0, status.findData(mapping.get("status", ""))))
+            self.controls_table.setCellWidget(row, 1, status)
+            self.controls_table.setItem(row, 2, QTableWidgetItem(str(mapping.get("byte1", "any"))))
+            self.controls_table.setItem(row, 3, QTableWidgetItem(str(mapping.get("byte2", "any"))))
+            self.controls_table.setItem(row, 4, QTableWidgetItem(str(osc_map.get(command, ""))))
+        controls_layout.addWidget(self.controls_table)
+        tabs.addTab(controls_page, "Controlli")
         passcodes = QWidget()
         self.passcode_edit = QPlainTextEdit(json.dumps(workspace.settings["passcodes"], indent=1))
         QVBoxLayout(passcodes).addWidget(self.passcode_edit)
@@ -553,6 +578,19 @@ class SettingsDialog(QDialog):
         for category, (mode, number) in self.audition_editors.items():
             choice = mode.currentData()
             audition[category] = "patch:%d" % number.value() if choice == "patch" else choice
+        midi_map = {}
+        osc_map = {}
+        for row in range(self.controls_table.rowCount()):
+            command = self.controls_table.item(row, 0).data(Qt.UserRole)
+            status = self.controls_table.cellWidget(row, 1).currentData()
+            if status != "":
+                midi_map[command] = {"status": status, "byte1": self.controls_table.item(row, 2).text().strip() or "any",
+                                     "byte2": self.controls_table.item(row, 3).text().strip() or "any"}
+            address = self.controls_table.item(row, 4).text().strip()
+            if address != "":
+                osc_map[command] = address
+        self.workspace.settings["musical_midi_controls"] = midi_map
+        self.workspace.settings["osc_controls"] = osc_map
         for key, editor in self.editors.items():
             if isinstance(editor, QCheckBox):
                 self.workspace.settings[key] = editor.isChecked()
