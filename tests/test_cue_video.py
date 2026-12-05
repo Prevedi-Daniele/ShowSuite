@@ -156,3 +156,20 @@ def test_testo_allineamento_larghezza_fissa_sfondo_e_interlinea():
     spaced = render_text(cue)
     cue.params["format"]["line_spacing"] = 1.0
     assert spaced.shape[0] > render_text(cue).shape[0]
+
+
+def test_video_metrics_fps_target_e_colore():
+    from showsuite.ui.cue_status import VideoMetricsTab, metric_color
+    assert metric_color(60.0, 60.0) == "" and metric_color(50.0, 60.0) == "#ff9f0a" and metric_color(40.0, 60.0) == "#ff3b30"
+    workspace = Workspace()
+    runtime = Runtime(workspace, ManualClock())
+    compositor = VideoCompositor(runtime, MemorySink())
+    compositor.record_metrics(1, 0.0, 0.010)
+    compositor.record_metrics(1, 0.016, 0.026)
+    entry = compositor.metrics[1]
+    assert entry["render_ms"] == pytest.approx(10.0) and entry["fps"] == pytest.approx(1.0 / 0.016)
+    compositor.render_stage(1)
+    assert compositor.metrics[1]["render_ms"] >= 0.0
+    tab = VideoMetricsTab(lambda: compositor.metrics)
+    tab.refresh()
+    assert tab.table.rowCount() == 1 and tab.table.item(0, 0).text() == "Stage 1"

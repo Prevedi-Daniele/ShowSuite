@@ -102,3 +102,13 @@ def test_shortcut_override_accettato_solo_per_tasti_mappati():
     assert window.event(mapped) == True and mapped.isAccepted() == True
     window.event(other)
     assert other.isAccepted() == False
+
+
+def test_tasto_escape_con_nomi_diversi():
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_keys import control_for_key
+    workspace = Workspace("E")
+    assert control_for_key(workspace, "Esc") == "panic_all"
+    assert control_for_key(workspace, "Escape") == "panic_all"
+    workspace.settings["keyboard_controls"]["panic_all"] = "Esc"
+    assert control_for_key(workspace, "Escape") == "panic_all"

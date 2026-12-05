@@ -55,3 +55,24 @@ def test_finestra_active_cues_comandi():
     window.stop_selected()
     assert runtime.is_running(first) == False
     assert WarningsWindow(runtime).table.rowCount() == 1
+
+
+def test_active_cues_ordine_di_avvio_e_cart_troppo_piccolo():
+    from showsuite.cue.model import TYPE_CART, TYPE_WAIT
+    from showsuite.ui.cue_active import active_rows
+    workspace, runtime, first, unused = make()
+    second = workspace.new_cue(TYPE_WAIT, name="Seconda")
+    second.duration = 10.0
+    runtime.start_cue(second)
+    runtime.start_cue(first)
+    assert [row["cue"] for row in active_rows(runtime)] == [second, first]
+    workspace.settings["active_cues_sort"] = "newest_first"
+    assert [row["cue"] for row in active_rows(runtime)] == [first, second]
+    cart = workspace.lists[0]
+    cart.cue_type = TYPE_CART
+    cart.params.update({"rows": 2, "columns": 2})
+    child = workspace.new_cue(TYPE_WAIT, parent=cart)
+    child.cart_row, child.cart_column = 3, 1
+    assert "troppo piccolo" in runtime.broken_reason(cart)
+    workspace.set_cart_size(cart, 20, 20)
+    assert cart.params["rows"] == 15 and cart.params["columns"] == 15

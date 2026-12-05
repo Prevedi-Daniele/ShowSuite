@@ -20,8 +20,10 @@ def text_input_has_focus(window=None) -> bool:
 
 def control_for_key(workspace, sequence: str) -> str | None:
     """Nome del comando di controllo assegnato al tasto, o None."""
+    from PySide6.QtGui import QKeySequence
+    wanted = QKeySequence(sequence).toString()
     for command, key in workspace.settings.get("keyboard_controls", {}).items():
-        if key != "" and key == sequence:
+        if key != "" and QKeySequence(key).toString() == wanted:
             return command
     return None
 

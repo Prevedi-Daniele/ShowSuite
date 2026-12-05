@@ -195,3 +195,23 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
 - **Approssimazioni**: i valori del percorso sono i valori reali del parametro (la scala del canvas è -100…100, non il rettangolo dello stage); la rotazione è assoluta sull'asse scelto (non parte dall'orientamento attuale); l'anteprima del canvas disegna segmenti dritti anche con "morbido"; i fade a percorso non partecipano al Revert Fade Action; solo Video/Camera/Text come da manuale ma senza controllo sul tipo.
 - **Già presenti**: assoluto che prevale sul relativo, Stop Target When Done, rate 0.03–33, Revert Fade Action, broken reasons (target, nessun parametro).
 - **Non fatto**: effetti audio mancanti come causa di broken, requisito di licenza.
+
+## Capitoli 2 e 3 — lavoro di chiusura
+
+**Aggiunto in questa fase**
+- **Workspace Templates (2.3)**: `cue/templates.py` — salva come template (con sostituzione), nuovo da template, rinomina, elimina, predefinito, esporta/importa; "Nuovo" usa il template predefinito. Menu File: Nuovo da template, Salva come template, Gestisci template.
+- **Cue Templates (2.2, Templates)**: "Usa come template per questo tipo" copia le impostazioni di un cue come default dei nuovi cue dello stesso tipo, salvato nel workspace.
+- **Launcher (3.4)**: finestra con Apri/Nuovo, tab Workspace recenti e Template (+ Gestisci); menu "Apri recente" con "Cancella menu". Connetti e Licenze sono presenti ma disattivati (collaborazione e licenze non esistono).
+- **Monitor Windows (3.5)**: uscita video per stage, ingresso video (webcam via OpenCV), audition (si apre da sola quando un cue in audition va alla finestra audition), mappa audio con gli oggetti dei cue in riproduzione; float e clone. Menu Vista → Monitor.
+- **Importa/Esporta impostazioni (2.2)**: per sezione (General, Controls, Network, MIDI, Audio, Video, Light, Audition, Templates, Overrides), da file o dalle impostazioni predefinite.
+- **Video Metrics (2.2)**: nuova scheda in Workspace Status con fps, obiettivo e tempo di render per stage; arancione sotto il 90%, rosso sotto l'80%.
+- **Active Cues (2.2)**: ordinati per avvio (prima per numero, contro il manuale); impostazione "il più recente in fondo/in cima".
+- **Cart (2.8)**: dimensione massima 15×15 (era 10); cart troppo piccolo per i suoi cue → warning.
+- **Scorciatoie da tastiera (2.2)**: scheda Tastiera con editor, rilevamento dei conflitti; corretto il confronto dei tasti ("Esc"/"Escape").
+
+**Non fatto / approssimato**
+- Importa impostazioni solo da file o predefinite (non da un altro workspace aperto: la finestra gestisce un solo workspace); niente drag-and-drop di sezioni o di patch.
+- Il template conserva gli ID dei cue del modello (cambia solo l'ID del workspace).
+- Monitor: l'ingresso video non è provato con webcam reale; la finestra audition non è una finestra a schermo intero su un secondo monitor; il monitor mappa non mostra le heatmap.
+- Video Metrics: gli fps sono quelli del rendering richiesto dall'interfaccia/routes, non di un vero ciclo di refresh del display; `target_fps` dello stage non ha ancora un campo nello Stage Editor (default 60).
+- Il dialogo di Importa/Esporta impostazioni non ha test automatici (usa finestre modali); la logica sotto sì.

@@ -210,3 +210,20 @@ def test_finestra_salva_apre_recente_e_nuovo_usa_template_predefinito(tmp_path, 
     window.fill_recent_menu()
     assert window.recent_menu.actions()[0].text() == "show.showcue"
     window.close()
+
+
+def test_impostazioni_tastiera_e_conflitti():
+    from PySide6.QtGui import QKeySequence
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_window import SettingsDialog
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    workspace = Workspace("K")
+    dialog = SettingsDialog(workspace)
+    assert dialog.keyboard_editors["go"].keySequence().toString() == "Space"
+    assert dialog.keyboard_conflicts() == []
+    dialog.keyboard_editors["pause"].setKeySequence(QKeySequence("Space"))
+    assert dialog.keyboard_conflicts() == [("go", "pause", "Space")]
+    dialog.keyboard_editors["pause"].setKeySequence(QKeySequence("H"))
+    dialog.apply()
+    assert workspace.settings["keyboard_controls"]["pause"] == "H" and workspace.settings["keyboard_controls"]["go"] == "Space"

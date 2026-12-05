@@ -31,7 +31,9 @@ def active_rows(runtime: Runtime) -> list[dict]:
             total = status["action_duration"] if status["running"] == True else cue.post_wait
         rows.append({"cue": cue, "number": cue.number, "name": cue.display_name(), "phase": phase,
                      "elapsed": elapsed, "total": total})
-    rows.sort(key=lambda row: row["number"])
+    # ordine di avvio (manuale 2.2, Sort Active Cues): il più recente in fondo o in cima
+    if runtime.workspace.settings.get("active_cues_sort", "newest_last") == "newest_first":
+        rows.reverse()
     return rows
 
 

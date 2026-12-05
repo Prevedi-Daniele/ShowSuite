@@ -315,6 +315,12 @@ class Runtime:
 
     def broken_reason(self, cue: Cue, include_children: bool = True) -> str:
         cue_type = cue.cue_type
+        if cue_type == TYPE_CART:
+            rows = int(cue.params.get("rows", 4))
+            columns = int(cue.params.get("columns", 4))
+            for child in cue.children:
+                if child.cart_row > rows or child.cart_column > columns:
+                    return "il cart è troppo piccolo per i suoi cue"
         if cue_type in (TYPE_AUDIO, TYPE_VIDEO, TYPE_MIDI_FILE):
             path = cue.params.get("file_target", "")
             if path == "":

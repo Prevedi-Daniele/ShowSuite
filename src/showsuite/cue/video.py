@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 
 import cv2
 import numpy as np
@@ -219,12 +220,13 @@ class VideoCompositor(ActionHandler):
         self.sink = sink if sink is not None else MemorySink()
         self.sources: dict[str, MediaSource] = {}
         self.perspective_distance = perspective_distance
+        self.rendered_stages: set = set()
+        self.metrics: dict[int, dict] = {}
+        self.mask_cache: dict = {}
 
     def install(self) -> None:
         for cue_type in (TYPE_VIDEO, TYPE_CAMERA, TYPE_TEXT):
             self.runtime.register_handler(cue_type, self)
-        self.rendered_stages: set = set()
-        self.mask_cache: dict = {}
         self.runtime.listeners.append(self._on_event)
 
     def _on_event(self, name: str, cue, data) -> None:
@@ -303,7 +305,26 @@ class VideoCompositor(ActionHandler):
         layers.sort(key=lambda item: int(self.runtime.get_param(item[0], "layer", 0)))
         return layers
 
+    def record_metrics(self, number: int, started: float, finished: float) -> None:
+        """Video Metrics (manuale 2.2): fps reale (media mobile), fps obiettivo e tempo di render per stage."""
+        stage = self.stage_definition(number)
+        entry = self.metrics.setdefault(number, {"fps": 0.0, "last_finished": None, "render_ms": 0.0,
+                                                 "target": float(stage.get("target_fps", 60.0))})
+        entry["target"] = float(stage.get("target_fps", 60.0))
+        entry["render_ms"] = (finished - started) * 1000.0
+        previous = entry["last_finished"]
+        if previous is not None and finished - previous > 0.0 and finished - previous < 1.0:
+            instant = 1.0 / (finished - previous)
+            entry["fps"] = instant if entry["fps"] == 0.0 else entry["fps"] * 0.8 + instant * 0.2
+        entry["last_finished"] = finished
+
     def render_stage(self, number: int = 1, audition_window: bool = False) -> np.ndarray:
+        started = time.perf_counter()
+        canvas = self._render_stage(number, audition_window)
+        self.record_metrics(number, started, time.perf_counter())
+        return canvas
+
+    def _render_stage(self, number: int, audition_window: bool) -> np.ndarray:
         stage = self.stage_definition(number)
         width, height = int(stage["width"]), int(stage["height"])
         canvas = np.zeros((height, width, 4), dtype=np.uint8)

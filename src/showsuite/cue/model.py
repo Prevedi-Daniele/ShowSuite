@@ -379,7 +379,7 @@ def default_settings() -> dict:
             "osc_access": True, "osc_port": 53000, "osc_reply_port": 53001, "osc_plain_port": 53535,
             "passcodes": [{"passcode": "", "view": False, "edit": False, "control": False}],
             "midi_channel": 0, "use_msc": False, "msc_device_id": 0, "use_musical_midi": False,
-            "keyboard_controls": default_keyboard_controls(), "msc_broadcast": {"enabled": False, "destinations": []}, "cue_templates": {}, "musical_midi_controls": {}, "osc_controls": {},
+            "keyboard_controls": default_keyboard_controls(), "msc_broadcast": {"enabled": False, "destinations": []}, "cue_templates": {}, "active_cues_sort": "newest_last", "musical_midi_controls": {}, "osc_controls": {},
             "audition": {"audio": "unchanged", "video": "unchanged", "midi": "unchanged", "mtc": "unchanged",
                          "ltc": "unchanged", "network": "unchanged", "light": "unchanged"},
             "overrides": {"dmxOutput": True, "midiInput": True, "midiOutput": True, "mscInput": True,
@@ -618,8 +618,8 @@ class Workspace:
         return rows + 1, 1
 
     def set_cart_size(self, cart: Cue, rows: int, columns: int) -> None:
-        rows = int(max(1, min(10, rows)))
-        columns = int(max(1, min(10, columns)))
+        rows = int(max(1, min(15, rows)))
+        columns = int(max(1, min(15, columns)))
         for child in cart.children:
             if child.cart_row > rows or child.cart_column > columns:
                 raise ValueError("il cart non può ridursi sotto l'ingombro dei cue")

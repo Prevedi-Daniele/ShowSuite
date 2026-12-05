@@ -466,6 +466,12 @@ class CartView(QWidget):
             button.setStyleSheet("background: %s;" % (STATE_COLORS["running"] if running else "#33363b"))
 
 
+KEYBOARD_LABELS = {"go": "GO", "preview": "Preview", "load": "Load", "panic": "Panic", "pause": "Pause",
+                   "pause_all": "Pause All", "resume_all": "Resume All", "panic_all": "Panic All",
+                   "edit_number": "Modifica numero", "edit_name": "Modifica nome", "edit_notes": "Modifica note",
+                   "edit_target": "Modifica target", "edit_pre_wait": "Modifica pre-wait",
+                   "edit_duration": "Modifica durata", "edit_post_wait": "Modifica post-wait",
+                   "edit_continue": "Modifica continue", "flag": "Flag"}
 WORKSPACE_CONTROLS = [("go", "GO"), ("preview", "Preview"), ("load", "Load"), ("panic", "Panic"), ("pause", "Pause"),
                       ("pause_all", "Pause All"), ("resume_all", "Resume All"), ("panic_all", "Panic All")]
 AUDITION_CATEGORIES = [("audio", "Audio"), ("video", "Video"), ("midi", "MIDI"), ("mtc", "Timecode (MTC)"),
@@ -486,7 +492,7 @@ class SettingsDialog(QDialog):
                                "auto_load_default", "lock_playhead_to_selection", "start_cue_on_open",
                                "prompt_cue_on_close", "copy_media", "autosave_seconds", "backup_auto", "backup_before_save",
                                "backup_rotate", "open_cue_number", "close_cue_number", "always_audition",
-                               "max_volume", "min_volume", "display_size"],
+                               "max_volume", "min_volume", "display_size", "active_cues_sort"],
                   "OSC": ["osc_access", "osc_port", "osc_reply_port", "osc_plain_port"],
                   "MIDI / MSC": ["midi_channel", "use_msc", "msc_device_id", "use_musical_midi"]}
         self.editors: dict = {}
@@ -495,7 +501,7 @@ class SettingsDialog(QDialog):
             form = QFormLayout(page)
             for key in keys:
                 value = workspace.settings[key]
-                editor = self._editor_for(value)
+                editor = self._editor_for(value, key)
                 self.editors[key] = editor
                 form.addRow(key.replace("_", " "), editor)
             tabs.addTab(page, title)
@@ -526,6 +532,16 @@ class SettingsDialog(QDialog):
             self.audition_editors[category] = (mode, number)
             audition_form.addRow(label, row)
         tabs.addTab(audition_page, "Audition")
+        keyboard_page = QWidget()
+        keyboard_form = QFormLayout(keyboard_page)
+        self.keyboard_editors: dict = {}
+        stored_keys = workspace.settings.get("keyboard_controls", {})
+        for command, label in KEYBOARD_LABELS.items():
+            editor = QKeySequenceEdit(QKeySequence(stored_keys.get(command, "")))
+            editor.setMaximumSequenceLength(1)
+            self.keyboard_editors[command] = editor
+            keyboard_form.addRow(label, editor)
+        tabs.addTab(keyboard_page, "Tastiera")
         controls_page = QWidget()
         controls_layout = QVBoxLayout(controls_page)
         self.controls_table = QTableWidget(len(WORKSPACE_CONTROLS), 5)
@@ -574,7 +590,94 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        import_button = buttons.addButton("Importa…", QDialogButtonBox.ActionRole)
+        import_button.clicked.connect(self.ask_import)
+        export_button = buttons.addButton("Esporta…", QDialogButtonBox.ActionRole)
+        export_button.clicked.connect(self.ask_export)
         layout.addWidget(buttons)
+
+    def keyboard_conflicts(self) -> list:
+        """Comandi con la stessa scorciatoia (la scorciatoia vuota non conta)."""
+        seen: dict = {}
+        conflicts = []
+        for command, editor in self.keyboard_editors.items():
+            text = editor.keySequence().toString()
+            if text == "":
+                continue
+            if text in seen:
+                conflicts.append((seen[text], command, text))
+            else:
+                seen[text] = command
+        return conflicts
+
+    def accept(self) -> None:
+        conflicts = self.keyboard_conflicts()
+        if len(conflicts) > 0:
+            first, second, text = conflicts[0]
+            QMessageBox.warning(self, "Tastiera", "La scorciatoia %s è assegnata sia a %s sia a %s." %
+                                (text, KEYBOARD_LABELS[first], KEYBOARD_LABELS[second]))
+            return
+        super().accept()
+
+    def ask_sections(self, title: str) -> list | None:
+        from ..cue.settings_io import SECTIONS
+        dialog = QDialog(self)
+        dialog.setWindowTitle(title)
+        column = QVBoxLayout(dialog)
+        boxes = {}
+        for name in SECTIONS:
+            box = QCheckBox(name)
+            box.setChecked(True)
+            boxes[name] = box
+            column.addWidget(box)
+        all_button = QPushButton("Tutte / nessuna")
+        all_button.clicked.connect(lambda: [box.setChecked(any(item.isChecked() == False for item in boxes.values()))
+                                            for box in boxes.values()])
+        column.addWidget(all_button)
+        answer = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        answer.accepted.connect(dialog.accept)
+        answer.rejected.connect(dialog.reject)
+        column.addWidget(answer)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return [name for name, box in boxes.items() if box.isChecked() == True]
+
+    def ask_export(self) -> None:
+        from ..cue.settings_io import save_settings_file
+        sections = self.ask_sections("Esporta impostazioni")
+        if sections is None or len(sections) == 0:
+            return
+        path, selected = QFileDialog.getSaveFileName(self, "Esporta impostazioni", "", "Impostazioni ShowSuite (*.showsettings)")
+        if path != "":
+            save_settings_file(self.workspace, path, sections)
+
+    def ask_import(self) -> None:
+        from ..cue.settings_io import default_settings_file, import_settings, load_settings_file
+        answer = QMessageBox.question(self, "Importa impostazioni", "Importare dalle impostazioni predefinite? (No = da file)",
+                                      QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        if answer == QMessageBox.Cancel:
+            return
+        if answer == QMessageBox.Yes:
+            data = default_settings_file()
+        else:
+            path, selected = QFileDialog.getOpenFileName(self, "Importa impostazioni", "", "Impostazioni ShowSuite (*.showsettings)")
+            if path == "":
+                return
+            try:
+                data = load_settings_file(path)
+            except (OSError, ValueError):
+                QMessageBox.warning(self, "Importa impostazioni", "File non valido.")
+                return
+        sections = self.ask_sections("Importa impostazioni")
+        if sections is None or len(sections) == 0:
+            return
+        try:
+            import_settings(self.workspace, data, sections)
+        except ValueError:
+            QMessageBox.warning(self, "Importa impostazioni", "Il file non è un file di impostazioni ShowSuite.")
+            return
+        QMessageBox.information(self, "Importa impostazioni", "Impostazioni importate. Riapri la finestra per vederle.")
+        self.reject()
 
     def _add_broadcast_row(self, destination: dict) -> None:
         row = self.msc_broadcast_table.rowCount()
@@ -583,7 +686,13 @@ class SettingsDialog(QDialog):
         self.msc_broadcast_table.setItem(row, 1, QTableWidgetItem(str(destination.get("command_format", 1))))
         self.msc_broadcast_table.setItem(row, 2, QTableWidgetItem(str(destination.get("device_id", 127))))
 
-    def _editor_for(self, value):
+    def _editor_for(self, value, key: str = ""):
+        if key == "active_cues_sort":
+            widget = QComboBox()
+            widget.addItem("Il più recente in fondo", "newest_last")
+            widget.addItem("Il più recente in cima", "newest_first")
+            widget.setCurrentIndex(max(0, widget.findData(value)))
+            return widget
         if isinstance(value, bool):
             widget = QCheckBox()
             widget.setChecked(value)
@@ -604,6 +713,9 @@ class SettingsDialog(QDialog):
         for category, (mode, number) in self.audition_editors.items():
             choice = mode.currentData()
             audition[category] = "patch:%d" % number.value() if choice == "patch" else choice
+        keyboard = self.workspace.settings.setdefault("keyboard_controls", {})
+        for command, editor in self.keyboard_editors.items():
+            keyboard[command] = editor.keySequence().toString()
         midi_map = {}
         osc_map = {}
         for row in range(self.controls_table.rowCount()):
@@ -628,7 +740,9 @@ class SettingsDialog(QDialog):
         self.workspace.settings["musical_midi_controls"] = midi_map
         self.workspace.settings["osc_controls"] = osc_map
         for key, editor in self.editors.items():
-            if isinstance(editor, QCheckBox):
+            if isinstance(editor, QComboBox):
+                self.workspace.settings[key] = editor.currentData()
+            elif isinstance(editor, QCheckBox):
                 self.workspace.settings[key] = editor.isChecked()
             elif isinstance(editor, (QSpinBox, QDoubleSpinBox)):
                 self.workspace.settings[key] = editor.value()
@@ -1202,6 +1316,7 @@ class CueWindow(QMainWindow):
         existing = self.tool_windows.get("status")
         if existing is None or existing.runtime is not self.runtime:
             existing = WorkspaceStatusWindow(self.runtime)
+            existing.metrics_provider = lambda: self.services.compositor.metrics if self.services.compositor is not None else {}
             existing.triggers.cue_chosen.connect(self.select_cue_by_id)
             self.tool_windows["status"] = existing
         existing.refresh_all()

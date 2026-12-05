@@ -1,7 +1,8 @@
-"""Workspace Status (manuale 4.1): schede Avvisi, Logs e Triggers. La scheda Video Metrics di QLab non c'è."""
+"""Workspace Status (manuale 4.1): schede Avvisi, Logs, Triggers e Video Metrics (fps e tempo di render per stage)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
@@ -101,6 +102,42 @@ class TriggersTab(QWidget):
             self.cue_chosen.emit(item.data(256))
 
 
+def metric_color(fps: float, target: float) -> str:
+    """Sotto il 90% dell'obiettivo arancione, sotto l'80% rosso (manuale 2.2, Video Metrics)."""
+    if target <= 0.0:
+        return ""
+    if fps < target * 0.8:
+        return "#ff3b30"
+    if fps < target * 0.9:
+        return "#ff9f0a"
+    return ""
+
+
+class VideoMetricsTab(QWidget):
+    def __init__(self, metrics_source):
+        super().__init__()
+        self.metrics_source = metrics_source
+        layout = QVBoxLayout(self)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Stage", "FPS", "Obiettivo", "Tempo di render (ms)"])
+        layout.addWidget(self.table)
+
+    def refresh(self) -> None:
+        metrics = self.metrics_source()
+        self.table.setRowCount(0)
+        for number in sorted(metrics):
+            entry = metrics[number]
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            values = ["Stage %d" % number, "%.1f" % entry["fps"], "%.0f" % entry["target"], "%.2f" % entry["render_ms"]]
+            color = metric_color(entry["fps"], entry["target"])
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if column == 1 and color != "":
+                    item.setForeground(QColor(color))
+                self.table.setItem(row, column, item)
+
+
 class WorkspaceStatusWindow(QWidget):
     def __init__(self, runtime):
         super().__init__()
@@ -115,10 +152,18 @@ class WorkspaceStatusWindow(QWidget):
         self.tabs.addTab(self.warnings, "Avvisi")
         self.tabs.addTab(self.logs, "Logs")
         self.tabs.addTab(self.triggers, "Triggers")
+        self.video_metrics = VideoMetricsTab(self.read_metrics)
+        self.tabs.addTab(self.video_metrics, "Video Metrics")
         layout.addWidget(self.tabs)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.logs.refresh)
+        self.timer.timeout.connect(self.video_metrics.refresh)
         self.timer.start(500)
+
+    metrics_provider = None
+
+    def read_metrics(self) -> dict:
+        return self.metrics_provider() if self.metrics_provider is not None else {}
 
     def refresh_all(self) -> None:
         self.warnings.refresh()
