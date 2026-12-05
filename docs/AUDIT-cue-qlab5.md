@@ -172,3 +172,17 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
 - Freewheel ora limitato a 0–2 s.
 
 **Non fatto**: sorgente e canale di sync timecode scelti da UI (sorgente LTC reale da scheda audio non provata); nessuna prova su MTC/LTC hardware.
+
+## 8.1 Collaboration / 8.2 QLab Remote / 8.3 Stream Deck
+
+- **Collaboration (8.1): NON implementata.** Esistono solo le chiavi in `settings["collaboration"]`. Mancano: scoperta Bonjour, permessi Connect&View/Edit/Control, sincronizzazione del workspace tra istanze, colonna collaboratori, undo per collaboratore, browser file remoto. È un sottosistema di rete a sé; non si può verificare senza due istanze su due macchine. Equivalente parziale: l'API OSC con passcode e permessi (vedi 8.4) permette controllo remoto, non modifica sincronizzata.
+- **QLab Remote (8.2)**: è un'app iOS di terzi; lato server serve l'API OSC (già coperta al 89%, vedi sezione OSC). Non verificato con l'app reale. Funzioni che la app usa e che non ho provato: connessione UDP/TCP con crittografia, Edit Stages.
+- **Stream Deck (8.3)**: il plugin usa OSC senza passcode; la nostra API accetta connessioni senza passcode se i permessi "No Passcode" sono attivi. Non provato con hardware né con il plugin Elgato.
+
+## Capitolo 10 — cue di controllo
+
+**Fatto e verificato nel codice**: Start/Stop/Pause/Load/Reset (Load con tempo negativo dalla fine, estensione alla sequenza), Reset che annulla target temporanei, colori before/after action, fade e stato di caricamento; Devamp (slice corrente / cue intero, start next, stop target con passaggio al cue successivo); GoTo (anche su gruppi); Target (target temporaneo, rifiuta Fade, richiede numero cue valido); Arm/Disarm; Wait; Memo; broken reasons per target mancante.
+
+**Corretto**: Devamp con target non Audio/Video ora risulta broken.
+
+**Non fatto / approssimato**: Reset non annulla i parametri cambiati via OSC con "temp" nell'indirizzo (`tempDuration` è tra gli indirizzi non implementati); un nuovo Load cue non eredita il tempo di caricamento della cue selezionata (comportamento UI del manuale, non implementato); requisito di licenza (Pause/Devamp/Target/Arm) non applicato — ShowSuite non ha licenze, scelta voluta.

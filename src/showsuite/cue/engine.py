@@ -328,6 +328,10 @@ class Runtime:
         if cue.has_cue_target() == True and cue_type != TYPE_TARGET:
             if self.resolve_target(cue) is None:
                 return "nessun target"
+        if cue_type == TYPE_DEVAMP:
+            devamp_target = self.resolve_target(cue)
+            if devamp_target is not None and devamp_target.cue_type not in (TYPE_AUDIO, TYPE_VIDEO):
+                return "il target deve essere un cue Audio o Video"
         if cue_type == TYPE_TARGET:
             if self.workspace.find_target(cue) is None:
                 return "nessun target"

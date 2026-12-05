@@ -446,3 +446,16 @@ def test_timecode_trigger_real_time_e_freewheel_limitato():
     assert runtime.is_running(cue)
     manager.timecode_check_signal(container, now=2.5)
     assert runtime.is_active(cue) == False
+
+
+def test_devamp_broken_se_target_non_audio_video():
+    from showsuite.cue.model import TYPE_DEVAMP, TYPE_AUDIO
+    workspace, runtime, api, hub = setup_runtime()
+    wait = workspace.new_cue(TYPE_WAIT)
+    wait.number = "1"
+    devamp = workspace.new_cue(TYPE_DEVAMP)
+    devamp.target_id = wait.unique_id
+    assert "Audio o Video" in runtime.broken_reason(devamp)
+    audio = workspace.new_cue(TYPE_AUDIO)
+    devamp.target_id = audio.unique_id
+    assert "Audio o Video" not in runtime.broken_reason(devamp)
