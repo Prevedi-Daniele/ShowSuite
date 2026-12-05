@@ -294,3 +294,22 @@ def test_percorso_2d_del_network_cue():
     right = QPointF(100, 100)
     canvas.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, right, right, Qt.RightButton, Qt.RightButton, Qt.NoModifier))
     assert cue.params["path"] == [[50.0, 50.0]]
+
+
+def test_fade_editor_percorso_2d():
+    from showsuite.ui.cue_message_editors import FadeEditor
+    from showsuite.cue.model import TYPE_FADE
+    workspace, cue = make_cue()
+    fade = workspace.new_cue(TYPE_FADE)
+    editor = FadeEditor()
+    editor.load(fade)
+    editor.fade_mode.setCurrentIndex(editor.fade_mode.findData("path"))
+    editor.path_axis_y.setCurrentIndex(editor.path_axis_y.findData("scale_x"))
+    editor.path_canvas.path = [[0.0, 0.0], [50.0, 20.0]]
+    editor._path_points_changed()
+    editor.path_merge.setValue(25)
+    editor.path_smooth.setChecked(True)
+    editor.path_loop.setChecked(True)
+    assert fade.params["fade_mode"] == "path" and fade.params["path_axes"] == ["translation_x", "scale_x"]
+    assert fade.params["path_points"] == [[0.0, 0.0], [50.0, 20.0]]
+    assert fade.params["path_merge"] == 25.0 and fade.params["path_smooth"] == True and fade.params["path_loop"] == True

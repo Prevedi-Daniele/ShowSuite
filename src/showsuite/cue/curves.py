@@ -88,3 +88,50 @@ def slerp(first: list, second: list, position: float) -> list:
     if length == 0.0:
         return list(first)
     return [value / length for value in mixed]
+
+
+def _catmull_rom_points(points: list, samples_per_span: int = 16) -> list:
+    if len(points) < 3:
+        return [list(point) for point in points]
+    dense = []
+    for index in range(len(points) - 1):
+        before = points[max(0, index - 1)]
+        start = points[index]
+        end = points[index + 1]
+        after = points[min(len(points) - 1, index + 2)]
+        for step in range(samples_per_span):
+            amount = step / samples_per_span
+            squared = amount * amount
+            cubed = squared * amount
+            dense.append([0.5 * ((2.0 * start[axis]) + (end[axis] - before[axis]) * amount
+                                 + (2.0 * before[axis] - 5.0 * start[axis] + 4.0 * end[axis] - after[axis]) * squared
+                                 + (3.0 * start[axis] - before[axis] - 3.0 * end[axis] + after[axis]) * cubed)
+                          for axis in range(2)])
+    dense.append(list(points[-1]))
+    return dense
+
+
+def path_position(points: list, fraction: float, smooth: bool = False) -> list:
+    """Punto lungo un percorso 2D a velocità costante (lunghezza d'arco); smooth = curva Catmull-Rom."""
+    if len(points) == 0:
+        return [0.0, 0.0]
+    if len(points) == 1:
+        return [float(points[0][0]), float(points[0][1])]
+    line = _catmull_rom_points(points) if smooth == True else [list(point) for point in points]
+    lengths = []
+    total = 0.0
+    for index in range(len(line) - 1):
+        total = total + math.hypot(line[index + 1][0] - line[index][0], line[index + 1][1] - line[index][1])
+        lengths.append(total)
+    if total <= 0.0:
+        return [float(line[0][0]), float(line[0][1])]
+    wanted = max(0.0, min(1.0, fraction)) * total
+    previous_total = 0.0
+    for index, reached in enumerate(lengths):
+        if wanted <= reached or index == len(lengths) - 1:
+            span = reached - previous_total
+            amount = 0.0 if span <= 0.0 else (wanted - previous_total) / span
+            amount = max(0.0, min(1.0, amount))
+            return [line[index][axis] + (line[index + 1][axis] - line[index][axis]) * amount for axis in range(2)]
+        previous_total = reached
+    return [float(line[-1][0]), float(line[-1][1])]

@@ -186,3 +186,12 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
 **Corretto**: Devamp con target non Audio/Video ora risulta broken.
 
 **Non fatto / approssimato**: Reset non annulla i parametri cambiati via OSC con "temp" nell'indirizzo (`tempDuration` è tra gli indirizzi non implementati); un nuovo Load cue non eredita il tempo di caricamento della cue selezionata (comportamento UI del manuale, non implementato); requisito di licenza (Pause/Devamp/Target/Arm) non applicato — ShowSuite non ha licenze, scelta voluta.
+
+## 6.6 Using NDI / 6.7 Fading Video & Video Effects
+
+- **NDI (6.6): non implementato** (richiede NDI SDK proprietario e rete NDI; non verificabile qui). Equivalente: `FrameSink` su memoria/PNG; Spout/NDI restano da fare.
+- **Corretto**: Fade relativo sull'opacità ora è moltiplicativo (prima sommava), come da manuale ("riduce del 10% dell'opacità corrente").
+- **Aggiunto**: Fade con **percorso 2D** (Curva/Percorso): punti, assi personalizzabili (translation/scale X-Y, rotation X/Y/Z), merge %, percorso morbido (Catmull-Rom), loop (durata infinita, periodo = durata del cue). Broken se il percorso ha meno di 2 punti. Editor nella scheda Fade con canvas.
+- **Approssimazioni**: i valori del percorso sono i valori reali del parametro (la scala del canvas è -100…100, non il rettangolo dello stage); la rotazione è assoluta sull'asse scelto (non parte dall'orientamento attuale); l'anteprima del canvas disegna segmenti dritti anche con "morbido"; i fade a percorso non partecipano al Revert Fade Action; solo Video/Camera/Text come da manuale ma senza controllo sul tipo.
+- **Già presenti**: assoluto che prevale sul relativo, Stop Target When Done, rate 0.03–33, Revert Fade Action, broken reasons (target, nessun parametro).
+- **Non fatto**: effetti audio mancanti come causa di broken, requisito di licenza.

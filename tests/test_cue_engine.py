@@ -591,3 +591,40 @@ def test_gestori_di_uscita_ricevono_start_stop():
     runtime.go()
     runtime.advance(1.1)
     assert recorder.calls == [("start", cues[0].unique_id), ("stop", False)]
+
+
+def test_fade_percorso_2d_con_merge_e_loop():
+    from showsuite.cue.model import TYPE_VIDEO
+    from showsuite.cue.playback import INFINITE
+    from showsuite.cue.curves import path_position
+    assert path_position([[0, 0], [10, 0], [10, 10]], 0.5) == pytest.approx([10.0, 0.0])
+    assert path_position([[0, 0], [10, 0], [10, 10]], 0.75) == pytest.approx([10.0, 5.0])
+    assert path_position([[0, 0], [10, 0], [10, 10]], 0.5, True)[0] > 0.0
+    workspace, runtime, cues = build({"type": TYPE_VIDEO, "duration": 0}, {"type": TYPE_FADE, "duration": 4})
+    video, fade = cues
+    video.params["translation"] = [100.0, 0.0]
+    fade.target_id = video.unique_id
+    fade.params.update({"fade_mode": "path", "path_points": [[0, 0], [100, 0]], "path_axes": ["translation_x", "scale_x"],
+                        "path_merge": 50.0})
+    runtime.start_cue(video)
+    runtime.start_cue(fade)
+    runtime.advance(2.0)
+    # a metà merge è completato: scale_x segue il percorso (y=0), translation_x segue x=50
+    assert runtime.get_param(video, "translation")[0] == pytest.approx(50.0, abs=0.5)
+    runtime.advance(2.1)
+    assert runtime.get_param(video, "translation")[0] == pytest.approx(100.0, abs=0.5)
+    fade.params["path_loop"] = True
+    assert runtime.action_duration(fade) == INFINITE
+
+
+def test_fade_relativo_opacita_moltiplicativa():
+    from showsuite.cue.model import TYPE_VIDEO
+    workspace, runtime, cues = build({"type": TYPE_VIDEO, "duration": 0}, {"type": TYPE_FADE, "duration": 1})
+    video, fade = cues
+    video.params["opacity"] = 0.5
+    fade.target_id = video.unique_id
+    fade.params.update({"do_opacity": True, "opacity": 0.9, "geometry_mode": "relative"})
+    runtime.start_cue(video)
+    runtime.start_cue(fade)
+    runtime.advance(1.1)
+    assert runtime.get_param(video, "opacity") == pytest.approx(0.45)

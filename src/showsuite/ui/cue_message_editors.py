@@ -424,13 +424,50 @@ class FadeEditor(BoundEditor):
         form.addRow(self.do_rotation, self.rotation)
         layout.addLayout(form)
         layout.addWidget(self.curve)
+        self.fade_mode = self.bind(QComboBox(), "fade_mode", "data")
+        self.fade_mode.addItem("Curva", "curve")
+        self.fade_mode.addItem("Percorso 2D", "path")
+        self.path_axis_x = QComboBox()
+        self.path_axis_y = QComboBox()
+        for axis in ("translation_x", "translation_y", "scale_x", "scale_y", "rotation_x", "rotation_y", "rotation_z"):
+            self.path_axis_x.addItem(axis, axis)
+            self.path_axis_y.addItem(axis, axis)
+        self.path_axis_x.currentIndexChanged.connect(self._path_axes_changed)
+        self.path_axis_y.currentIndexChanged.connect(self._path_axes_changed)
+        self.path_merge = self.bind(self.double(0.0, 100.0, 0), "path_merge", "float")
+        self.path_smooth = self.bind(QCheckBox("Percorso morbido"), "path_smooth", "bool")
+        self.path_loop = self.bind(QCheckBox("Loop"), "path_loop", "bool")
+        self.path_canvas = PathCanvas()
+        self.path_canvas.changed.connect(self._path_points_changed)
+        form.addRow("Tipo di fade", self.fade_mode)
+        form.addRow("Asse X del percorso", self.path_axis_x)
+        form.addRow("Asse Y del percorso", self.path_axis_y)
+        form.addRow("Merge %", self.path_merge)
+        form.addRow(self.path_smooth)
+        form.addRow(self.path_loop)
+        layout.addWidget(self.path_canvas)
         self.table = QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(["Livello (es. main o 1/2)", "dB"])
         self.table.itemChanged.connect(self._table_changed)
         layout.addWidget(self.table)
 
+    def _path_axes_changed(self, index: int) -> None:
+        if self._loading == False and self.cue is not None:
+            self.cue.params["path_axes"] = [self.path_axis_x.currentData(), self.path_axis_y.currentData()]
+            self.changed.emit()
+
+    def _path_points_changed(self) -> None:
+        if self._loading == False and self.cue is not None:
+            self.cue.params["path_points"] = [list(point) for point in self.path_canvas.path]
+            self.changed.emit()
+
     def _after_load(self) -> None:
         self.curve.load(self.cue)
+        axes = list(self.cue.params.get("path_axes", ["translation_x", "translation_y"]))
+        self.path_axis_x.setCurrentIndex(max(0, self.path_axis_x.findData(axes[0])))
+        self.path_axis_y.setCurrentIndex(max(0, self.path_axis_y.findData(axes[1])))
+        self.path_canvas.path = [list(point) for point in self.cue.params.get("path_points", [])]
+        self.path_canvas.update()
         self.table.setRowCount(0)
         for key, value in self.cue.params.get("levels", {}).items():
             row = self.table.rowCount()

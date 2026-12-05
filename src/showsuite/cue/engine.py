@@ -15,6 +15,7 @@ import threading
 import time
 
 from . import curves
+from .geometry import euler_to_quaternion
 from .model import (CONTINUE_AUTO_CONTINUE, CONTINUE_AUTO_FOLLOW, CONTINUE_NONE, GROUP_CART, GROUP_LIST,
                     GROUP_PLAYLIST, GROUP_START_FIRST, GROUP_START_FIRST_AND_ENTER, GROUP_START_RANDOM,
                     GROUP_TIMELINE, INSTANT_TYPES, TYPE_ARM, TYPE_AUDIO, TYPE_CAMERA, TYPE_CART, TYPE_DEVAMP,
@@ -304,6 +305,8 @@ class Runtime:
             return INFINITE if stop_after is None else float(stop_after)
         if cue_type == TYPE_TEXT:
             return cue.duration if cue.duration > 0 else INFINITE
+        if cue_type == TYPE_FADE and cue.params.get("fade_mode", "curve") == "path" and cue.params.get("path_loop", False) == True:
+            return INFINITE
         if cue_type in INSTANT_TYPES:
             return 0.0
         if cue_type in (TYPE_GROUP, TYPE_LIST, TYPE_CART):
@@ -344,7 +347,10 @@ class Runtime:
                 return "un Target cue non può agire su un Fade"
         if cue_type == TYPE_FADE:
             target = self.resolve_target(cue)
-            if target is not None and self.fade_parameters(cue) == []:
+            if cue.params.get("fade_mode", "curve") == "path":
+                if len(cue.params.get("path_points", [])) < 2:
+                    return "il percorso richiede almeno due punti"
+            elif target is not None and self.fade_parameters(cue) == []:
                 return "nessun parametro attivo"
         if cue_type == TYPE_SCRIPT and cue.params.get("compile_error", "") != "":
             return "errore di script"
@@ -1249,8 +1255,60 @@ class Runtime:
                     result.append(node)
         return result
 
+    PATH_AXES = ("translation_x", "translation_y", "scale_x", "scale_y", "rotation_x", "rotation_y", "rotation_z")
+
+    def _path_axis_value(self, target: Cue, axis: str) -> float:
+        if axis.startswith("translation"):
+            return float(self.get_param(target, "translation", [0.0, 0.0])[0 if axis.endswith("x") else 1])
+        if axis.startswith("scale"):
+            return float(self.get_param(target, "scale", [1.0, 1.0])[0 if axis.endswith("x") else 1])
+        return 0.0
+
+    def _set_path_axis_values(self, target: Cue, values: dict) -> None:
+        for name, indexes in (("translation", ("translation_x", "translation_y")), ("scale", ("scale_x", "scale_y"))):
+            if indexes[0] in values or indexes[1] in values:
+                current = list(self.get_param(target, name, [0.0, 0.0] if name == "translation" else [1.0, 1.0]))
+                if indexes[0] in values:
+                    current[0] = values[indexes[0]]
+                if indexes[1] in values:
+                    current[1] = values[indexes[1]]
+                self.set_live_param(target, name, current)
+        rotations = [axis for axis in ("rotation_x", "rotation_y", "rotation_z") if axis in values]
+        if len(rotations) > 0:
+            angles = [values.get("rotation_x", 0.0), values.get("rotation_y", 0.0), values.get("rotation_z", 0.0)]
+            self.set_live_param(target, "quaternion", euler_to_quaternion(angles[0], angles[1], angles[2]))
+
+    def _start_path_fade(self, state: CueState) -> None:
+        cue = state.cue
+        axes = list(cue.params.get("path_axes", ["translation_x", "translation_y"]))[:2]
+        entries = []
+        for target in self._fade_targets(cue):
+            entries.append({"target": target.unique_id,
+                            "begin": {axis: self._path_axis_value(target, axis) for axis in axes}})
+        state.fade_data = {"path": True, "entries": entries, "axes": axes}
+
+    def _apply_path_fade(self, state: CueState, fraction: float) -> None:
+        params = state.cue.params
+        points = params.get("path_points", [])
+        axes = state.fade_data["axes"]
+        position = curves.path_position(points, fraction, params.get("path_smooth", False) == True)
+        merge = max(0.0, min(100.0, float(params.get("path_merge", 0.0)))) / 100.0
+        weight = 1.0 if merge <= 0.0 else min(1.0, fraction / merge)
+        for entry in state.fade_data["entries"]:
+            target = self.workspace.find_by_id(entry["target"])
+            if target is None:
+                continue
+            values = {}
+            for index, axis in enumerate(axes):
+                begin = entry["begin"][axis]
+                values[axis] = begin + (position[index] - begin) * weight
+            self._set_path_axis_values(target, values)
+
     def _start_fade(self, state: CueState) -> None:
         cue = state.cue
+        if cue.params.get("fade_mode", "curve") == "path":
+            self._start_path_fade(state)
+            return
         relative = cue.params.get("levels_mode", "absolute") == "relative"
         geometry_relative = cue.params.get("geometry_mode", "absolute") == "relative"
         entries = []
@@ -1300,7 +1358,7 @@ class Runtime:
             return wanted
         if name == "opacity":
             wanted = float(params.get("opacity", 1.0))
-            return begin + wanted if geometry_relative == True else wanted
+            return begin * wanted if geometry_relative == True else wanted
         if name == "rate":
             wanted = float(params.get("rate", 1.0))
             return max(0.03, min(33.0, begin * wanted if geometry_relative == True else wanted))
@@ -1321,6 +1379,9 @@ class Runtime:
 
     def _apply_fade(self, state: CueState, position: float) -> None:
         cue = state.cue
+        if state.fade_data.get("path", False) == True:
+            self._apply_path_fade(state, position)
+            return
         curve = cue.params.get("curve")
         domain = state.fade_data["domain"]
         for entry in state.fade_data["entries"]:
@@ -1566,7 +1627,11 @@ class Runtime:
         for state in list(self.states.values()):
             if state.paused == True or state.action_running == False:
                 continue
-            if state.fade_data is not None and state.action_duration > 0:
+            if state.fade_data is not None and state.fade_data.get("path", False) == True \
+                    and state.cue.params.get("path_loop", False) == True and state.cue.duration > 0:
+                period = float(state.cue.duration)
+                self._apply_fade(state, (state.action_elapsed % period) / period)
+            elif state.fade_data is not None and state.action_duration > 0:
                 fraction = min(1.0, state.action_elapsed / state.action_duration)
                 self._apply_fade(state, fraction)
             handler = self._handler(state.cue)
