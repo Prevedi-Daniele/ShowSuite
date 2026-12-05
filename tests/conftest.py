@@ -5,6 +5,8 @@ e il processo andrebbe in crash allo spegnimento (heap corruption intermittente)
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import tempfile
+os.environ.setdefault("SHOWSUITE_CONFIG", tempfile.mkdtemp(prefix="showsuite_config_"))
 
 try:
     from PySide6.QtWidgets import QApplication

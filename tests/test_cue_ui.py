@@ -159,3 +159,54 @@ def test_impostazioni_msc_broadcast_nel_dialogo():
     assert workspace.settings["msc_broadcast"] == {"enabled": True, "destinations": [
         {"patch": 2, "command_format": 32, "device_id": 53}]}
     assert SettingsDialog(workspace).msc_broadcast_table.rowCount() == 1
+
+
+def test_launcher_recenti_template_e_gestione(tmp_path, monkeypatch):
+    from showsuite.cue import templates
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_launcher import LauncherWindow, TemplateManager
+    monkeypatch.setenv("SHOWSUITE_CONFIG", str(tmp_path / "config"))
+    folder = str(tmp_path / "templates")
+    templates.save_template(Workspace("T"), "Mio", folder)
+    templates.add_recent("/qualche/show.showcue")
+    launcher = LauncherWindow(folder)
+    assert launcher.recent_list.count() == 1 and launcher.template_list.count() == 1
+    assert launcher.connect_button.isEnabled() == False and launcher.licenses_button.isEnabled() == False
+    chosen = []
+    launcher.template_requested.connect(chosen.append)
+    launcher.open_requested.connect(chosen.append)
+    launcher.template_list.setCurrentRow(0)
+    launcher.create_from_selected_template()
+    launcher.recent_list.setCurrentRow(0)
+    launcher.open_selected_recent()
+    assert chosen == ["Mio", "/qualche/show.showcue"]
+    manager = TemplateManager(folder)
+    manager.list_widget.setCurrentRow(0)
+    manager.make_default()
+    manager.list_widget.setCurrentRow(0)
+    manager.rename_selected("Nuovo nome")
+    assert templates.default_template_name(folder) == "Nuovo nome"
+    manager.list_widget.setCurrentRow(0)
+    manager.delete_selected()
+    assert templates.list_templates(folder) == []
+
+
+def test_finestra_salva_apre_recente_e_nuovo_usa_template_predefinito(tmp_path, monkeypatch):
+    from showsuite.cue import templates
+    from showsuite.cue.model import Workspace
+    from showsuite.ui.cue_window import CueWindow
+    monkeypatch.setenv("SHOWSUITE_CONFIG", str(tmp_path / "config"))
+    base = Workspace("Base")
+    base.settings["min_go_time"] = 1.5
+    templates.save_template(base, "Mio")
+    templates.set_default_template("Mio")
+    window = CueWindow()
+    window.new_workspace()
+    assert window.workspace.settings["min_go_time"] == 1.5
+    path = str(tmp_path / "show.showcue")
+    window.workspace.save(path)
+    window.open_path(path)
+    assert templates.list_recent()[0] == path
+    window.fill_recent_menu()
+    assert window.recent_menu.actions()[0].text() == "show.showcue"
+    window.close()

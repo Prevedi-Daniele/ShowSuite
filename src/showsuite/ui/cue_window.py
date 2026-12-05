@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal
@@ -744,8 +745,14 @@ class CueWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("File")
-        file_menu.addAction("Nuovo", self.new_workspace)
+        file_menu.addAction("Nuovo", self.new_workspace, QKeySequence("Ctrl+N"))
+        file_menu.addAction("Nuovo da template…", self.new_from_template, QKeySequence("Ctrl+Shift+N"))
         file_menu.addAction("Apri…", self.open_workspace)
+        self.recent_menu = file_menu.addMenu("Apri recente")
+        self.recent_menu.aboutToShow.connect(self.fill_recent_menu)
+        file_menu.addAction("Salva come template…", self.save_as_template)
+        file_menu.addAction("Gestisci template…", self.manage_templates)
+        file_menu.addAction("Launcher", self.show_launcher)
         file_menu.addAction("Salva", self.save_workspace)
         file_menu.addAction("Salva con nome…", lambda: self.save_workspace(ask=True))
         file_menu.addAction("Impostazioni workspace…", self.open_settings)
@@ -1288,12 +1295,71 @@ class CueWindow(QMainWindow):
 
     # --- file ---
     def new_workspace(self) -> None:
-        self._replace_workspace(Workspace())
+        from ..cue.templates import new_default_workspace
+        self._replace_workspace(new_default_workspace())
 
     def open_workspace(self) -> None:
         path, selected = QFileDialog.getOpenFileName(self, "Apri workspace", "", "ShowSuite Cue (*.showcue)")
         if path != "":
-            self._replace_workspace(Workspace.load(path))
+            self.open_path(path)
+
+    def open_path(self, path: str) -> None:
+        from ..cue.templates import add_recent
+        self._replace_workspace(Workspace.load(path))
+        add_recent(path)
+
+    def fill_recent_menu(self) -> None:
+        from ..cue.templates import clear_recent, list_recent
+        self.recent_menu.clear()
+        for path in list_recent():
+            self.recent_menu.addAction(os.path.basename(path), lambda checked=False, chosen=path: self.open_path(chosen))
+        if len(self.recent_menu.actions()) > 0:
+            self.recent_menu.addSeparator()
+        self.recent_menu.addAction("Cancella menu", clear_recent)
+
+    def new_from_template(self) -> None:
+        from ..cue.templates import list_templates, new_from_template
+        names = [item["name"] for item in list_templates() if item["valid"] == True]
+        if len(names) == 0:
+            QMessageBox.information(self, "Nuovo da template", "Non ci sono template salvati.")
+            return
+        name, accepted = QInputDialog.getItem(self, "Nuovo da template", "Template:", names, 0, False)
+        if accepted == True:
+            self._replace_workspace(new_from_template(name))
+
+    def save_as_template(self) -> None:
+        from ..cue.templates import list_templates, save_template
+        name, accepted = QInputDialog.getText(self, "Salva come template", "Nome del template:")
+        if accepted == False or name.strip() == "":
+            return
+        existing = [item["name"] for item in list_templates()]
+        if name.strip() in existing:
+            answer = QMessageBox.question(self, "Salva come template", "Esiste già un template con questo nome. Sostituirlo?")
+            if answer != QMessageBox.Yes:
+                return
+        save_template(self.workspace, name, replace=True)
+
+    def manage_templates(self) -> None:
+        from .cue_launcher import TemplateManager
+        TemplateManager(None, self).exec()
+
+    def show_launcher(self) -> None:
+        from .cue_launcher import LauncherWindow
+        launcher = self.tool_windows.get("launcher")
+        if launcher is None:
+            launcher = LauncherWindow()
+            launcher.browse_requested.connect(self.open_workspace)
+            launcher.new_requested.connect(self.new_workspace)
+            launcher.open_requested.connect(self.open_path)
+            launcher.template_requested.connect(lambda name: self.open_template_named(name))
+            self.tool_windows["launcher"] = launcher
+        launcher.refresh()
+        launcher.show()
+        launcher.raise_()
+
+    def open_template_named(self, name: str) -> None:
+        from ..cue.templates import new_from_template
+        self._replace_workspace(new_from_template(name))
 
     def save_workspace(self, ask: bool = False) -> None:
         path = self.workspace.path
@@ -1311,6 +1377,8 @@ class CueWindow(QMainWindow):
             self.workspace.path = path
             housekeeping.copy_media_files(self.workspace)
         self.workspace.save(path)
+        from ..cue.templates import add_recent
+        add_recent(path)
         if settings.get("backup_rotate", True) == True:
             housekeeping.rotate_backups(path)
         self.autosaver.dirty_since = None
