@@ -121,3 +121,23 @@ def test_tempi_e_db():
     assert parse_db("+6") == 6.0
     assert parse_db("") == float("-inf")
     assert format_db(float("-inf")) == "-INF"
+
+
+def test_cue_templates_default_dei_nuovi_cue():
+    from showsuite.cue.model import TYPE_FADE, TYPE_WAIT, Workspace
+    workspace = Workspace()
+    model = workspace.new_cue(TYPE_FADE)
+    model.duration = 8.0
+    model.name = "Dissolvenza"
+    model.params["stop_target_when_done"] = True
+    workspace.set_cue_template(model)
+    created = workspace.new_cue(TYPE_FADE)
+    assert created.duration == 8.0 and created.name == "Dissolvenza" and created.params["stop_target_when_done"] == True
+    assert created.unique_id != model.unique_id and created.number != model.number
+    assert workspace.new_cue(TYPE_WAIT).duration != 8.0
+    named = workspace.new_cue(TYPE_FADE, name="Mio")
+    assert named.name == "Mio"
+    reloaded = Workspace.from_dict(workspace.to_dict())
+    assert reloaded.new_cue(TYPE_FADE).duration == 8.0
+    workspace.clear_cue_template(TYPE_FADE)
+    assert workspace.new_cue(TYPE_FADE).duration != 8.0

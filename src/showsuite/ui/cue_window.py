@@ -642,6 +642,8 @@ class SettingsDialog(QDialog):
 
 
 class CueWindow(QMainWindow):
+    audition_window_needed = Signal(int)
+
     def __init__(self, workspace: Workspace | None = None, runtime: Runtime | None = None, services_options: dict | None = None):
         super().__init__()
         self.workspace = workspace if workspace is not None else Workspace()
@@ -649,6 +651,8 @@ class CueWindow(QMainWindow):
         self.tool_windows: dict = {}
         self.services_options = services_options if services_options is not None else {}
         self.services = Services(self.runtime, **self.services_options)
+        self.audition_window_needed.connect(lambda number: self.open_monitor("audition", number))
+        self.runtime.listeners.append(self._audition_listener)
         self.setWindowTitle("ShowSuite Cue")
         self.resize(1280, 760)
         self._items: dict = {}
@@ -766,6 +770,8 @@ class CueWindow(QMainWindow):
         view_menu.addAction("Workspace Status", self.open_status, QKeySequence("Ctrl+Shift+W"))
         view_menu.addAction("Override Controls", lambda: self._show_simple_tool("override"), QKeySequence("Ctrl+Shift+O"))
         view_menu.addAction("Timecode Status", lambda: self._show_simple_tool("timecode"))
+        self.monitor_menu = view_menu.addMenu("Monitor")
+        self.monitor_menu.aboutToShow.connect(self.fill_monitor_menu)
         view_menu.addAction("Comprimi tutti i Group", self.collapse_all_groups, QKeySequence("<"))
         view_menu.addAction("Espandi tutti i Group", self.expand_all_groups, QKeySequence(">"))
         edit_find = self.menuBar().addMenu("Cerca")
@@ -777,6 +783,8 @@ class CueWindow(QMainWindow):
         edit_menu.addAction("Rinumera selezionati…", self.renumber_selected)
         edit_menu.addAction("Copia proprietà", self.copy_properties, QKeySequence("Ctrl+Alt+C"))
         edit_menu.addAction("Incolla proprietà…", self.paste_properties, QKeySequence("Ctrl+Alt+V"))
+        edit_menu.addAction("Usa come template per questo tipo", self.set_cue_template_from_selection)
+        edit_menu.addAction("Rimuovi template di questo tipo", self.clear_cue_template_of_selection)
         edit_menu.addAction("Nuova lista", lambda: self.add_list(False))
         edit_menu.addAction("Nuovo cart", lambda: self.add_list(True))
 
@@ -939,6 +947,7 @@ class CueWindow(QMainWindow):
             self.timer.stop()
         if hasattr(self, "services") == True:
             self.services.stop()
+        self.release_monitors()
         super().closeEvent(event)
 
     def event(self, event) -> bool:
@@ -1287,6 +1296,90 @@ class CueWindow(QMainWindow):
         existing.show()
         existing.raise_()
 
+    def _audition_listener(self, name: str, cue, data: dict) -> None:
+        """Se un cue video in audition deve andare alla finestra audition, la apre (segnale: può arrivare da altri thread)."""
+        if name == "start" and cue is not None and data.get("audition", False) == True \
+                and self.runtime.audition_setting(cue, "video") == "window":
+            self.audition_window_needed.emit(int(self.runtime.get_param(cue, "stage", 1)))
+
+    # --- monitor windows (manuale 3.5) ---
+    def stage_frame(self, stage_number: int):
+        compositor = self.services.compositor
+        if compositor is None:
+            return None
+        return compositor.render_stage(stage_number)
+
+    def audition_frame(self, stage_number: int):
+        compositor = self.services.compositor
+        if compositor is None:
+            return None
+        return compositor.render_stage(stage_number, audition_window=True)
+
+    def input_frame(self, patch_number: int):
+        """Frame RGBA di una patch di ingresso video (webcam via OpenCV); None se il dispositivo non si apre."""
+        captures = self.__dict__.setdefault("_input_captures", {})
+        try:
+            import cv2
+            if patch_number not in captures:
+                captures[patch_number] = cv2.VideoCapture(patch_number - 1)
+            capture = captures[patch_number]
+            if capture.isOpened() == False:
+                return None
+            success, frame = capture.read()
+            if success == False:
+                return None
+            return cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)
+        except Exception:
+            return None
+
+    def release_monitors(self) -> None:
+        for capture in self.__dict__.get("_input_captures", {}).values():
+            try:
+                capture.release()
+            except Exception:
+                pass
+        self.__dict__["_input_captures"] = {}
+        for key in [name for name in self.tool_windows if name.startswith("monitor:")]:
+            self.tool_windows[key].close()
+
+    def open_monitor(self, kind: str, number: int = 1, reference: str = ""):
+        from .cue_monitors import MapMonitor, VideoInputMonitor, VideoOutputMonitor
+        key = "monitor:%s:%s" % (kind, reference if kind == "map" else number)
+        existing = self.tool_windows.get(key)
+        if existing is not None:
+            existing.show()
+            existing.raise_()
+            return existing
+        if kind == "output":
+            window = VideoOutputMonitor(self.stage_frame, number)
+        elif kind == "audition":
+            window = VideoOutputMonitor(self.audition_frame, number, "Audition")
+        elif kind == "input":
+            window = VideoInputMonitor(self.input_frame, number)
+        else:
+            window = MapMonitor(self.workspace, self.runtime, reference)
+        self.tool_windows[key] = window
+        window.show()
+        return window
+
+    def open_audition_windows(self) -> None:
+        for number in range(1, max(1, len(self.workspace.patches["video_stage"])) + 1):
+            self.open_monitor("audition", number)
+
+    def fill_monitor_menu(self) -> None:
+        self.monitor_menu.clear()
+        for number in range(1, max(1, len(self.workspace.patches["video_stage"])) + 1):
+            self.monitor_menu.addAction("Uscita video - Stage %d" % number,
+                                        lambda checked=False, chosen=number: self.open_monitor("output", chosen))
+        for number in range(1, max(1, len(self.workspace.patches.get("video_input", []))) + 1):
+            self.monitor_menu.addAction("Ingresso video - Patch %d" % number,
+                                        lambda checked=False, chosen=number: self.open_monitor("input", chosen))
+        for audio_map in self.workspace.patches.get("audio_map", []):
+            self.monitor_menu.addAction("Mappa audio - %s" % audio_map["name"],
+                                        lambda checked=False, chosen=audio_map["unique_id"]: self.open_monitor("map", 1, chosen))
+        self.monitor_menu.addSeparator()
+        self.monitor_menu.addAction("Apri finestre Audition", self.open_audition_windows)
+
     def open_patches(self) -> None:
         from .cue_patch_dialog import PatchDialog
         dialog = PatchDialog(self.workspace, self)
@@ -1294,6 +1387,16 @@ class CueWindow(QMainWindow):
             dialog.apply()
 
     # --- file ---
+    def set_cue_template_from_selection(self) -> None:
+        cues = self.selected_cues()
+        if len(cues) > 0:
+            self.workspace.set_cue_template(cues[0])
+
+    def clear_cue_template_of_selection(self) -> None:
+        cues = self.selected_cues()
+        if len(cues) > 0:
+            self.workspace.clear_cue_template(cues[0].cue_type)
+
     def new_workspace(self) -> None:
         from ..cue.templates import new_default_workspace
         self._replace_workspace(new_default_workspace())
@@ -1389,6 +1492,7 @@ class CueWindow(QMainWindow):
         self.services.stop()
         self.runtime = Runtime(workspace, self.runtime.clock, check_files=self.runtime.check_files)
         self.services = Services(self.runtime, **self.services_options)
+        self.runtime.listeners.append(self._audition_listener)
         self.services.start()
         self.cart_view.runtime = self.runtime
         self.inspector.workspace = workspace

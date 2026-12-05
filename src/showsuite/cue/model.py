@@ -379,7 +379,7 @@ def default_settings() -> dict:
             "osc_access": True, "osc_port": 53000, "osc_reply_port": 53001, "osc_plain_port": 53535,
             "passcodes": [{"passcode": "", "view": False, "edit": False, "control": False}],
             "midi_channel": 0, "use_msc": False, "msc_device_id": 0, "use_musical_midi": False,
-            "keyboard_controls": default_keyboard_controls(), "msc_broadcast": {"enabled": False, "destinations": []}, "musical_midi_controls": {}, "osc_controls": {},
+            "keyboard_controls": default_keyboard_controls(), "msc_broadcast": {"enabled": False, "destinations": []}, "cue_templates": {}, "musical_midi_controls": {}, "osc_controls": {},
             "audition": {"audio": "unchanged", "video": "unchanged", "midi": "unchanged", "mtc": "unchanged",
                          "ltc": "unchanged", "network": "unchanged", "light": "unchanged"},
             "overrides": {"dmxOutput": True, "midiInput": True, "midiOutput": True, "mscInput": True,
@@ -553,8 +553,10 @@ class Workspace:
         if parent.is_group_like() == False:
             raise ValueError("il genitore deve essere un Group, una lista o un Cart")
         cue = Cue(cue_type)
-        cue.name = name
         cue.auto_load = bool(self.settings.get("auto_load_default", False))
+        self.apply_cue_template(cue)
+        if name != "":
+            cue.name = name
         if index is None or index > len(parent.children):
             index = len(parent.children)
         if number is not None:
@@ -571,6 +573,36 @@ class Workspace:
             pass
         self.modified = True
         return cue
+
+    CUE_TEMPLATE_FIELDS = ("name", "notes", "color", "color_condition", "armed", "auto_load", "continue_mode", "pre_wait",
+                           "duration", "post_wait", "target_id", "target_number", "second_trigger_action",
+                           "second_trigger_on_release")
+
+    def set_cue_template(self, cue: Cue) -> None:
+        """Le impostazioni di questo cue diventano il default dei nuovi cue dello stesso tipo (Cue Templates)."""
+        template = {key: getattr(cue, key) for key in self.CUE_TEMPLATE_FIELDS}
+        template["triggers"] = copy.deepcopy(cue.triggers)
+        template["fade_and_stop_others"] = dict(cue.fade_and_stop_others)
+        template["duck_others"] = dict(cue.duck_others)
+        template["params"] = copy.deepcopy(cue.params)
+        self.settings.setdefault("cue_templates", {})[cue.cue_type] = template
+        self.modified = True
+
+    def clear_cue_template(self, cue_type: str) -> None:
+        self.settings.setdefault("cue_templates", {}).pop(cue_type, None)
+        self.modified = True
+
+    def apply_cue_template(self, cue: Cue) -> None:
+        template = self.settings.get("cue_templates", {}).get(cue.cue_type)
+        if template is None:
+            return
+        for key in self.CUE_TEMPLATE_FIELDS:
+            if key in template:
+                setattr(cue, key, template[key])
+        cue.triggers.update(copy.deepcopy(template.get("triggers", {})))
+        cue.fade_and_stop_others.update(template.get("fade_and_stop_others", {}))
+        cue.duck_others.update(template.get("duck_others", {}))
+        cue.params.update(copy.deepcopy(template.get("params", {})))
 
     def first_free_cart_cell(self, cart: Cue) -> tuple[int, int]:
         rows = int(cart.params["rows"])
