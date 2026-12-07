@@ -23,7 +23,7 @@ def run(name, frame, **parameters):
 
 def test_effetto_sconosciuto_e_parametro_sconosciuto():
     with pytest.raises(ValueError):
-        videofx.new_effect("Kaleidoscope")
+        videofx.new_effect("Droste")
     with pytest.raises(ValueError):
         videofx.set_parameter(videofx.new_effect("Gamma"), "nope", 1)
 
@@ -140,7 +140,70 @@ def test_osc_effetti():
     api.handle("/cue/7/videoEffectIndex/0/delete", [], client)
     api.handle("/cue/7/videoEffect/Nessuno/delete", [], client)
     assert len(video_cue.params["video_fx"]) == 2
-    api.handle("/cue/7/videoEffects/add", ["Kaleidoscope"], client)
+    api.handle("/cue/7/videoEffects/add", ["Droste"], client)
     assert last_reply(client)[1]["status"] == "error"
     api.handle("/cue/7/videoEffect/Gamma/parameter/inventato", [1], client)
     assert last_reply(client)[1]["status"] == "error"
+
+
+def gradient(size=64):
+    frame = np.zeros((size, size, 4), dtype=np.uint8)
+    for column in range(size):
+        frame[:, column, 0] = column * 4
+    frame[..., 1] = np.arange(size, dtype=np.uint8)[:, None] * 4
+    frame[..., 3] = 255
+    return frame
+
+
+def test_pinch_bump_cambia_centro():
+    frame = gradient()
+    assert not np.array_equal(run("PinchBumpDistortion", frame, inputRadius=30.0, Choose_Effect=1), frame)
+    assert np.array_equal(run("PinchBumpDistortion", frame, inputRadius=30.0)[0, 0], frame[0, 0])
+
+
+def test_twirl_vortex():
+    frame = gradient()
+    for mode in (0, 1, 2):
+        assert not np.array_equal(run("TwirlVortexDistortion", frame, inputRadius=40.0, Choose_Effect=mode), frame)
+
+
+def test_circle_splash_hole():
+    frame = gradient()
+    assert run("CircleSplashHoleDistortion", frame, Choose_Effect=1, inputRadius=10.0)[32, 32, 0] == 0
+    assert not np.array_equal(run("CircleSplashHoleDistortion", frame, inputRadius=20.0), frame)
+
+
+def test_kaleidoscope_simmetrico():
+    frame = gradient()
+    result = run("Kaleidoscope", frame, inputCount=4.0)
+    assert result.shape == frame.shape and not np.array_equal(result, frame)
+
+
+def test_edge_work():
+    frame = np.zeros((32, 32, 4), dtype=np.uint8)
+    frame[:, 16:, :3] = 255
+    frame[..., 3] = 255
+    edges = run("EdgeWork", frame, Choose_Effect=1, inputRadius=0.0)
+    assert edges[10, 16, 0] > edges[10, 4, 0]
+
+
+def test_dither_noise_reduction():
+    frame = solid(100, 100, 100, 16)
+    assert not np.array_equal(run("Dither", frame, inputIntensity=5.0), frame)
+    assert run("NoiseReduction", frame).shape == frame.shape
+
+
+def test_false_color_thermal_median_comic():
+    frame = gradient()
+    assert not np.array_equal(run("FalseColor", frame), frame)
+    assert not np.array_equal(run("ThermalXRay", frame), frame)
+    assert not np.array_equal(run("ThermalXRay", frame, Choose_Effect=1), frame)
+    assert run("MedianComicEffect", frame).shape == frame.shape
+    assert run("MedianComicEffect", frame, Choose_Effect=1).shape == frame.shape
+
+
+def test_drop_shadow():
+    frame = np.zeros((32, 32, 4), dtype=np.uint8)
+    frame[8:16, 8:16] = 255
+    result = run("DropShadow", frame, Distance=8.0, Angle=-45.0, BlurRadius=0.0, Alpha=1.0)
+    assert result[20, 20, 3] > 0 and frame[20, 20, 3] == 0

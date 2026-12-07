@@ -3,7 +3,7 @@
 Ogni effetto ha un nome di scripting (quello del manuale) e parametri con i nomi di scripting del manuale. QLab li
 implementa con i filtri Core Image di macOS: qui sono riscritti con numpy/OpenCV, quindi il risultato è SIMILE ma
 non identico pixel per pixel. Sono implementati SOLO gli effetti elencati in `EFFECTS`; gli altri del manuale
-(distorsioni, tile, kaleidoscope, droste, spotlight, ecc.) NON sono disponibili e `add` li rifiuta.
+(tile, droste, spotlight, light tunnel, glass lozenge, keystone, crystallize, ecc.) NON sono disponibili e `add` li rifiuta.
 Gli effetti sono applicati in ordine sul frame RGBA (uint8) prima della geometria del layer."""
 from __future__ import annotations
 
@@ -199,6 +199,159 @@ def _window(frame, parameters):
     return _mask_alpha(frame, mask)
 
 
+def _remap(frame, map_x: np.ndarray, map_y: np.ndarray):
+    return cv2.remap(frame, map_x.astype(np.float32), map_y.astype(np.float32), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_REFLECT)
+
+
+def _polar_grid(frame, parameters):
+    """Coordinate relative al centro (pixel), con il centro in _protocolInput_X/Y (0-1, Y dal basso come Core Image)."""
+    height, width = frame.shape[:2]
+    center_x = float(parameters["_protocolInput_X"]) * width
+    center_y = (1.0 - float(parameters["_protocolInput_Y"])) * height
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    return grid_x, grid_y, grid_x - center_x, grid_y - center_y, center_x, center_y
+
+
+def _pinch_bump(frame, parameters):
+    grid_x, grid_y, delta_x, delta_y, center_x, center_y = _polar_grid(frame, parameters)
+    radius = max(1.0, float(parameters["inputRadius"]))
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y)
+    inside = np.clip(distance / radius, 0.0, 1.0)
+    scale = float(parameters["inputScale"])
+    mode = int(parameters["Choose_Effect"])
+    if mode == 0:
+        factor = 1.0 + scale * (1.0 - inside) * 0.5
+    elif mode == 1:
+        factor = 1.0 - scale * (1.0 - inside) * 0.5
+    else:
+        factor = 1.0 - scale * (1.0 - inside) * 0.25
+    factor = np.where(distance < radius, factor, 1.0)
+    return _remap(frame, center_x + delta_x * factor, center_y + delta_y * factor)
+
+
+def _twirl_vortex(frame, parameters):
+    grid_x, grid_y, delta_x, delta_y, center_x, center_y = _polar_grid(frame, parameters)
+    radius = max(1.0, float(parameters["inputRadius"]))
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y)
+    angle = math.radians(float(parameters["inputAngle"]))
+    mode = int(parameters["Choose_Effect"])
+    weight = np.clip(1.0 - distance / radius, 0.0, 1.0)
+    if mode == 0:
+        rotation = angle * weight
+    elif mode == 2:
+        rotation = angle * weight * weight * 2.0
+    else:
+        rotation = angle * (distance / radius) * (distance < radius)
+    cosine = np.cos(rotation)
+    sine = np.sin(rotation)
+    return _remap(frame, center_x + delta_x * cosine - delta_y * sine, center_y + delta_x * sine + delta_y * cosine)
+
+
+def _circle_splash_hole(frame, parameters):
+    grid_x, grid_y, delta_x, delta_y, center_x, center_y = _polar_grid(frame, parameters)
+    radius = max(1.0, float(parameters["inputRadius"]))
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y) + 1e-6
+    if int(parameters["Choose_Effect"]) == 0:
+        factor = np.where(distance < radius, radius / distance, 1.0)
+        return _remap(frame, center_x + delta_x * factor, center_y + delta_y * factor)
+    result = frame.copy()
+    result[distance < radius] = 0
+    return result
+
+
+def _kaleidoscope(frame, parameters):
+    grid_x, grid_y, delta_x, delta_y, center_x, center_y = _polar_grid(frame, parameters)
+    count = max(1.0, float(parameters["inputCount"]))
+    sector = math.pi / count
+    angle = np.arctan2(delta_y, delta_x) - math.radians(float(parameters["inputAngle"]))
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y)
+    folded = np.abs(((angle + sector) % (2.0 * sector)) - sector)
+    folded = folded + math.radians(float(parameters["inputAngle"]))
+    return _remap(frame, center_x + distance * np.cos(folded), center_y + distance * np.sin(folded))
+
+
+def _edge_work(frame, parameters):
+    gray = cv2.cvtColor(frame[..., :3], cv2.COLOR_RGB2GRAY)
+    radius = max(0.0, float(parameters["inputRadius"]))
+    if radius > 0.0:
+        gray = cv2.GaussianBlur(gray, (0, 0), radius / 2.0)
+    edges = cv2.Laplacian(gray, cv2.CV_32F)
+    strength = np.clip(np.abs(edges) * float(parameters["inputIntensity"]) / 32.0, 0.0, 1.0)
+    result = frame.copy()
+    if int(parameters["Choose_Effect"]) == 0:
+        result[..., :3] = (255.0 * (1.0 - strength[..., None])).astype(np.uint8)
+    else:
+        result[..., :3] = (255.0 * strength[..., None]).astype(np.uint8)
+    return result
+
+
+def _dither(frame, parameters):
+    generator = np.random.default_rng(0)
+    noise = generator.uniform(-1.0, 1.0, frame.shape[:2]).astype(np.float32)[..., None]
+    return _store(frame, np.clip(_rgb_float(frame) + noise * float(parameters["inputIntensity"]) / 255.0, 0.0, 1.0))
+
+
+def _noise_reduction(frame, parameters):
+    smoothed = cv2.bilateralFilter(np.ascontiguousarray(frame[..., :3]), 5, 20.0 + 600.0 * float(parameters["inputNoiseLevel"]), 5.0)
+    result = frame.copy()
+    result[..., :3] = smoothed
+    return _unsharp(result, 1.5, float(parameters["inputSharpness"]) * 0.5)
+
+
+def _false_color(frame, parameters):
+    gray = cv2.cvtColor(frame[..., :3], cv2.COLOR_RGB2GRAY)
+    colored = cv2.cvtColor(cv2.applyColorMap(gray, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB)
+    result = frame.copy()
+    result[..., :3] = colored
+    return result
+
+
+def _thermal_xray(frame, parameters):
+    gray = cv2.cvtColor(frame[..., :3], cv2.COLOR_RGB2GRAY)
+    result = frame.copy()
+    if int(parameters["Choose_Effect"]) == 0:
+        result[..., :3] = cv2.cvtColor(cv2.applyColorMap(gray, cv2.COLORMAP_INFERNO), cv2.COLOR_BGR2RGB)
+    else:
+        result[..., :3] = cv2.cvtColor(255 - gray, cv2.COLOR_GRAY2RGB)
+        result[..., 2] = np.clip(result[..., 2].astype(np.int32) + 40, 0, 255).astype(np.uint8)
+    return result
+
+
+def _median_comic(frame, parameters):
+    if int(parameters["Choose_Effect"]) == 0:
+        result = frame.copy()
+        result[..., :3] = cv2.medianBlur(np.ascontiguousarray(frame[..., :3]), 5)
+        return result
+    gray = cv2.cvtColor(frame[..., :3], cv2.COLOR_RGB2GRAY)
+    edges = cv2.Laplacian(cv2.GaussianBlur(gray, (0, 0), 1.0), cv2.CV_32F)
+    result = _posterize(frame, {"inputLevels": 5.0})
+    result[..., :3][np.abs(edges) > 6.0] = 0
+    return result
+
+
+def _drop_shadow(frame, parameters):
+    angle = math.radians(float(parameters["Angle"]))
+    distance = float(parameters["Distance"])
+    shift = np.float32([[1, 0, distance * math.cos(angle)], [0, 1, -distance * math.sin(angle)]])
+    height, width = frame.shape[:2]
+    alpha = cv2.warpAffine(np.ascontiguousarray(frame[..., 3]), shift, (width, height))
+    blur_radius = float(parameters["BlurRadius"])
+    if blur_radius > 0.0:
+        alpha = cv2.GaussianBlur(alpha, (0, 0), blur_radius / 2.0)
+    shadow_alpha = alpha.astype(np.float32) / 255.0 * float(parameters["Alpha"]) * float(parameters["inputColor"][3])
+    color = np.array(parameters["inputColor"][:3], dtype=np.float32) * 255.0
+    original_alpha = frame[..., 3].astype(np.float32) / 255.0
+    out_alpha = original_alpha + shadow_alpha * (1.0 - original_alpha)
+    safe = np.maximum(out_alpha, 1e-6)[..., None]
+    rgb = (frame[..., :3].astype(np.float32) * original_alpha[..., None]
+           + color * (shadow_alpha * (1.0 - original_alpha))[..., None]) / safe
+    result = frame.copy()
+    result[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    result[..., 3] = np.clip(out_alpha * 255.0, 0, 255).astype(np.uint8)
+    return result
+
+
 EFFECTS = {
     "ColorControls": {"title": "Color Controls", "apply": _color_controls,
                       "parameters": {"inputBrightness": 0.0, "inputContrast": 1.0, "inputAngle": 0.0, "inputSaturation": 1.0}},
@@ -225,6 +378,28 @@ EFFECTS = {
                 "parameters": {"Shape": 0, "Left": 0.0, "Right": 1.0, "Bottom": 0.0, "Top": 1.0, "Feather": 0.0}},
     "Window": {"title": "Window", "apply": _window,
                "parameters": {"Origin_X": 0.0, "Origin_Y": 0.0, "Size_W": 1.0, "Size_H": 1.0}},
+    "PinchBumpDistortion": {"title": "Pinch / Bump Distortion", "apply": _pinch_bump,
+                            "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5,
+                                           "inputRadius": 300.0, "inputAngle": 0.0, "inputScale": 0.5}},
+    "TwirlVortexDistortion": {"title": "Twirl / Circular Wrap / Vortex", "apply": _twirl_vortex,
+                              "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5,
+                                             "inputRadius": 300.0, "inputAngle": 90.0}},
+    "CircleSplashHoleDistortion": {"title": "Circle Splash / Hole Distortion", "apply": _circle_splash_hole,
+                                   "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5,
+                                                  "inputRadius": 150.0}},
+    "Kaleidoscope": {"title": "Kaleidoscope", "apply": _kaleidoscope,
+                     "parameters": {"_protocolInput_X": 0.5, "_protocolInput_Y": 0.5, "inputAngle": 0.0, "inputCount": 6.0}},
+    "EdgeWork": {"title": "Edge Work", "apply": _edge_work,
+                 "parameters": {"Choose_Effect": 0, "inputIntensity": 1.0, "inputRadius": 3.0}},
+    "Dither": {"title": "Dither", "apply": _dither, "parameters": {"inputIntensity": 0.1}},
+    "NoiseReduction": {"title": "Noise Reduction", "apply": _noise_reduction,
+                       "parameters": {"inputNoiseLevel": 0.02, "inputSharpness": 0.4}},
+    "FalseColor": {"title": "False Color", "apply": _false_color, "parameters": {}},
+    "ThermalXRay": {"title": "Thermal / X-Ray", "apply": _thermal_xray, "parameters": {"Choose_Effect": 0}},
+    "MedianComicEffect": {"title": "Median and Comic Effect", "apply": _median_comic, "parameters": {"Choose_Effect": 0}},
+    "DropShadow": {"title": "Drop Shadow", "apply": _drop_shadow,
+                   "parameters": {"Distance": 10.0, "Angle": -45.0, "BlurRadius": 5.0, "Alpha": 0.5,
+                                  "inputColor": [0.0, 0.0, 0.0, 1.0]}},
 }
 
 
