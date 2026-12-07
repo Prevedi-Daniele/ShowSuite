@@ -201,3 +201,85 @@ def test_audition_audio_nessuna_uscita_e_patch_alternativa(tmp_path):
     mixer.output_channels = 4
     runtime.start_cue(cue, audition=True)
     assert mixer._patch_first(cue) == 1
+
+
+def dominant_frequency(signal):
+    spectrum = np.abs(np.fft.rfft(signal * np.hanning(len(signal))))
+    return float(np.argmax(spectrum)) * RATE / len(signal)
+
+
+def make_sine(tmp_path, frequency=400.0, seconds=2.0):
+    path = str(tmp_path / "sine.wav")
+    times = np.arange(int(RATE * seconds)) / RATE
+    data = (0.5 * np.sin(2 * np.pi * frequency * times)).astype(np.float32)[:, None]
+    soundfile.write(path, np.repeat(data, 2, axis=1), RATE)
+    workspace = Workspace("A")
+    runtime = Runtime(workspace, ManualClock())
+    mixer = AudioMixer(runtime, sample_rate=RATE, output_channels=2, block_size=400)
+    mixer.install()
+    cue = workspace.new_cue(TYPE_AUDIO)
+    cue.params.update({"file_target": path, "media_duration": seconds, "media_channels": 2, "rate": 2.0})
+    return runtime, mixer, cue
+
+
+def test_rate_senza_preserve_pitch_raddoppia_il_tono(tmp_path):
+    runtime, mixer, cue = make_sine(tmp_path)
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 0.8)
+    assert dominant_frequency(audio[:4000, 0]) == pytest.approx(800.0, abs=20.0)
+
+
+def test_preserve_pitch_mantiene_il_tono_e_la_durata_dimezza(tmp_path):
+    runtime, mixer, cue = make_sine(tmp_path)
+    cue.params["preserve_pitch"] = True
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 1.5)
+    assert dominant_frequency(audio[1000:5000, 0]) == pytest.approx(400.0, abs=40.0)
+    assert abs(audio[int(RATE * 1.2):, 0]).max() < 1e-3
+
+
+def test_stretched_samples_ampiezza_circa_costante(tmp_path):
+    runtime, mixer, cue = make_sine(tmp_path)
+    cue.params["preserve_pitch"] = True
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 0.5)
+    assert 0.35 < abs(audio[1000:3000, 0]).max() < 0.65
+
+
+def test_mic_cue_legge_l_ingresso():
+    from showsuite.cue.model import TYPE_MIC
+    workspace = Workspace("A")
+    runtime = Runtime(workspace, ManualClock())
+    mixer = AudioMixer(runtime, sample_rate=RATE, output_channels=2, block_size=400)
+    mixer.install()
+    cue = workspace.new_cue(TYPE_MIC)
+    runtime.start_cue(cue)
+    mixer.feed_input(np.full((400, 2), 0.25, dtype=np.float32))
+    block = mixer.render(400)
+    assert block[100, 0] == pytest.approx(0.25, abs=1e-3)
+    assert mixer.render(400)[100, 0] == 0.0
+
+
+def test_take_input_sceglie_i_canali():
+    mixer = AudioMixer(Runtime(Workspace("A"), ManualClock()), sample_rate=RATE)
+    mixer.feed_input(np.stack([np.full(10, 0.1), np.full(10, 0.7)], axis=1))
+    result = mixer.take_input(10, 1, 1)
+    assert result[0, 0] == pytest.approx(0.7)
+
+
+def test_open_input_stream_con_sounddevice_finto(monkeypatch):
+    import sys, types
+    created = {}
+    class FakeStream:
+        def __init__(self, **options):
+            created.update(options)
+        def start(self): pass
+        def stop(self): pass
+        def close(self): pass
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(InputStream=FakeStream))
+    mixer = AudioMixer(Runtime(Workspace("A"), ManualClock()), sample_rate=RATE)
+    mixer.open_input_stream(channels=4)
+    created["callback"](np.ones((5, 4), dtype=np.float32), 5, None, None)
+    assert created["channels"] == 4 and mixer.input_buffer.shape == (5, 4)
+    mixer.close_stream()
+    assert mixer.input_stream is None

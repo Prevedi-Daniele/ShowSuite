@@ -43,8 +43,8 @@ ricontrollati solo in parte (vedi "Audit non completato" in fondo).
   Workspace Templates (2.3), preset e disclosure di Paste Cue Properties (3.3).
 - **Tools (3.1)**: "Load to Time" ha solo la finestra di dialogo (niente barra con slider), "Live fade preview" salva l'impostazione ma il
   motore non la usa ancora; "Black out desktop" non applicabile; auto-patch/unpatch delle luci non fatti (sezione Light).
-- **Video**: effetti 17 su ~90; warp a griglia/Bézier; Mic cue e ingressi; preserve pitch; plugin effetti audio (solo EQ/filtri/delay);
-  uscita LTC reale su scheda audio; Spout/NDI.
+- **Video**: effetti 28 su ~90 (mancano tile, droste, spotlight, light tunnel, glass lozenge, keystone, crystallize, ecc.); plugin effetti audio (solo EQ/filtri/delay);
+  uscita LTC reale su scheda audio; Spout/NDI. (Warping, Mic cue e preserve pitch: vedi sezione sotto.)
 - Collaborazione multiutente (8.1).
 
 ## Fatto di recente (menu Strumenti, `ui/cue_tools_menu.py`, `cue/workflow.py`)
@@ -215,3 +215,17 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
 - Monitor: l'ingresso video non è provato con webcam reale; la finestra audition non è una finestra a schermo intero su un secondo monitor; il monitor mappa non mostra le heatmap.
 - Video Metrics: gli fps sono quelli del rendering richiesto dall'interfaccia/routes, non di un vero ciclo di refresh del display; `target_fps` dello stage non ha ancora un campo nello Stage Editor (default 60).
 - Il dialogo di Importa/Esporta impostazioni non ha test automatici (usa finestre modali); la logica sotto sì.
+
+
+## Ultima fase — Capture, mDNS, Timeline, Warping, effetti, Mic, preserve pitch
+
+**Fatto (con test automatici)**
+- **Capture MIDI/OSC** nelle impostazioni (colonne Capture) e `midi_capture`/`osc_capture` nel TriggerManager.
+- **mDNS** (`cue/discovery.py`): annuncio `_qlab._tcp` e `_osc._udp` con zeroconf (extra `network`). Non provato su una rete reale né con QLab Remote.
+- **Timeline**: trim inizio/fine, slip, snap, pin, zoom, guide.
+- **Warping** (`cue/warp.py`, `ui/cue_warp_editor.py`): perspective, linear, bezier, suddivisioni 1–32, punti trascinabili, frecce 1/10 px, WASD, reset. Approssimazioni: la superficie Bézier è tassellata (8 passi per patch) e resa come mesh lineare; "perspective" è una omografia per cella (non una superficie continua); NON fatti: punti collegati tra regioni, Alt-trascina per spostare tutta la regione, trascinamento dei bordi, "Size on Stage". Il vecchio formato `corners` resta supportato. Non provato su proiettori.
+- **Effetti video**: +11 (Pinch/Bump, Twirl/Circular Wrap/Vortex, Circle Splash/Hole, Kaleidoscope, Edge Work, Dither, Noise Reduction, False Color, Thermal/X-Ray, Median/Comic, Drop Shadow). Sono approssimazioni numpy/OpenCV dei filtri Core Image: parametri con i nomi del manuale ma risultato visivo diverso (Circular Wrap, Crystallize non fatti; Bump Linear è approssimato).
+- **Preserve pitch**: sintesi granulare overlap-add con allineamento WSOLA (`audio.py`). Qualità da granulatore semplice: possibili artefatti metallici su rate estremi; verificato solo con onde sinusoidali.
+- **Mic cue**: l'ingresso viene letto da `feed_input` / `open_input_stream` (sounddevice) con scelta di primo canale e numero di canali, passa per matrice e livelli come un cue audio. NON provato con un microfono reale; niente monitoraggio con latenza minima, niente patch di ingresso dedicate nell'interfaccia.
+
+**Restano non fatti**: Collaborazione (8.1), NDI/Spout/Syphon, script (cap. 9, scelta dell'utente), LTC reale su scheda audio, plugin effetti audio, circa 60 effetti video, 112 indirizzi OSC, descrizioni dei dispositivi di rete.

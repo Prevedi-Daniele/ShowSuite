@@ -2,7 +2,8 @@
 
 Richiede numpy (+ scipy per l'EQ, soundfile per leggere i file). La riproduzione su scheda audio usa `sounddevice`
 (opzionale, NON provata su hardware): senza, `AudioMixer.render` produce i blocchi per rendering offline/test.
-Approssimazioni dichiarate: preserve pitch non implementato (rate cambia anche il tono); effetti = EQ parametrico,
+Preserve pitch: sintesi granulare overlap-add con allineamento di fase WSOLA (qualita' da granulatore semplice, non da libreria professionale). Mic cue: legge
+l'ingresso con `feed_input` (test) o `open_input_stream` (sounddevice, NON provato su hardware). Approssimazioni dichiarate: effetti = EQ parametrico,
 filtri passa-alto/basso, delay; niente plugin AudioUnit/VST; stop "soft" = taglio immediato (senza coda effetti)."""
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import math
 import numpy as np
 
 from .engine import ActionHandler, CueState, Runtime
-from .model import TYPE_AUDIO, TYPE_VIDEO, Cue
+from .model import TYPE_AUDIO, TYPE_MIC, TYPE_VIDEO, Cue
 from .playback import INFINITE, PlaybackPlan
 
 
@@ -85,6 +86,9 @@ class Voice:
         self.delay_buffers: dict = {}
         self.finished = False
         self.ending = False
+        self.live = False
+        self.sample_counter = 0
+        self.grain_starts: dict = {}
 
 
 class AudioMixer(ActionHandler):
@@ -96,10 +100,14 @@ class AudioMixer(ActionHandler):
         self.voices: dict[str, Voice] = {}
         self.cache: dict[str, tuple] = {}
         self.stream = None
+        self.input_stream = None
+        self.input_buffer = np.zeros((0, 1), dtype=np.float32)
+        self.input_channels = 1
 
     def install(self) -> None:
         self.runtime.register_handler(TYPE_AUDIO, self)
         self.runtime.register_handler(TYPE_VIDEO, self)
+        self.runtime.register_handler(TYPE_MIC, self)
 
     # --- handler ---
     def _load(self, path: str):
@@ -119,6 +127,11 @@ class AudioMixer(ActionHandler):
 
     def start(self, runtime: Runtime, state: CueState) -> None:
         cue = state.cue
+        if cue.cue_type == TYPE_MIC:
+            voice = Voice(state, np.zeros((1, 1), dtype=np.float32), self.sample_rate, state.plan, self.output_channels)
+            voice.live = True
+            self.voices[cue.unique_id] = voice
+            return
         if state.plan is None:
             return
         data, rate = self._load(cue.params["file_target"])
@@ -252,16 +265,25 @@ class AudioMixer(ActionHandler):
     def _render_voice(self, voice: Voice, frames: int):
         cue = voice.state.cue
         times = voice.time + np.arange(frames) / self.sample_rate
-        positions, valid = voice.plan.media_positions(times)
-        if not valid.any() and voice.time > 0:
-            return None
-        voice.time = voice.time + frames / self.sample_rate
-        source_index = positions * voice.file_rate
-        left = np.clip(np.floor(source_index).astype(np.int64), 0, len(voice.data) - 1)
-        right = np.clip(left + 1, 0, len(voice.data) - 1)
-        fraction = (source_index - np.floor(source_index)).astype(np.float32)[:, None]
-        samples = voice.data[left] * (1.0 - fraction) + voice.data[right] * fraction
-        samples = samples * valid[:, None]
+        if voice.live == True:
+            voice.time = voice.time + frames / self.sample_rate
+            first = max(1, int(self.runtime.get_param(cue, "first_input", 1)))
+            count = max(1, int(self.runtime.get_param(cue, "channels", 1)))
+            samples = self.take_input(frames, first - 1, count)
+        else:
+            positions, valid = voice.plan.media_positions(times)
+            if not valid.any() and voice.time > 0:
+                return None
+            if bool(self.runtime.get_param(cue, "preserve_pitch", False)) == True and abs(voice.plan.rate - 1.0) > 1e-6:
+                samples = self._stretched_samples(voice, frames)
+            else:
+                source_index = positions * voice.file_rate
+                left = np.clip(np.floor(source_index).astype(np.int64), 0, len(voice.data) - 1)
+                right = np.clip(left + 1, 0, len(voice.data) - 1)
+                fraction = (source_index - np.floor(source_index)).astype(np.float32)[:, None]
+                samples = voice.data[left] * (1.0 - fraction) + voice.data[right] * fraction
+                samples = samples * valid[:, None]
+            voice.time = voice.time + frames / self.sample_rate
         matrix = self._crosspoints(cue, samples.shape[1], self._patch_first(cue))
         if self.runtime.routed_patch(cue, "audio", int(cue.params.get("audio_output_patch", 1))) is None:
             matrix = matrix * np.float32(0.0)
@@ -284,6 +306,97 @@ class AudioMixer(ActionHandler):
         voice.matrix_previous = matrix
         mixed = self._apply_effects(voice, cue, mixed)
         return mixed.astype(np.float32)
+
+    # --- preserve pitch (sintesi granulare overlap-add, griglia di grani ancorata al contatore globale) ---
+    GRAIN_HOP = 256
+    GRAIN_LENGTH = 1024
+
+    def _stretched_samples(self, voice: Voice, frames: int) -> np.ndarray:
+        hop = self.GRAIN_HOP
+        length = self.GRAIN_LENGTH
+        start = voice.sample_counter
+        voice.sample_counter = start + frames
+        window = np.hanning(length + 1)[:length].astype(np.float32)
+        window = window / np.float32(length / hop / 2.0)
+        output = np.zeros((frames, voice.data.shape[1]), dtype=np.float32)
+        first_grain = (start - length) // hop + 1
+        last_grain = (start + frames - 1) // hop
+        grain_starts = np.arange(first_grain, last_grain + 1, dtype=np.int64) * hop
+        grain_times = np.maximum(grain_starts, 0) / self.sample_rate
+        positions, valid = voice.plan.media_positions(grain_times)
+        offsets = np.arange(length) / self.sample_rate * voice.file_rate
+        for index, grain_start in enumerate(grain_starts):
+            if valid[index] == False:
+                continue
+            grain_number = int(grain_start // hop)
+            source_start = self._aligned_start(voice, grain_number, int(round(positions[index] * voice.file_rate)))
+            voice.grain_starts[grain_number] = source_start
+            source = np.clip(np.round(source_start + offsets).astype(np.int64), 0, len(voice.data) - 1)
+            begin = max(grain_start, start)
+            end = min(grain_start + length, start + frames)
+            if end <= begin:
+                continue
+            grain = voice.data[source] * window[:, None]
+            output[begin - start:end - start] += grain[begin - grain_start:end - grain_start]
+        return output
+
+    def _aligned_start(self, voice: Voice, grain_number: int, nominal: int) -> int:
+        """WSOLA: sposta l'inizio del grano (entro +-meta' hop) per allinearne la fase con la continuazione del precedente."""
+        previous = voice.grain_starts.get(grain_number - 1)
+        if len(voice.grain_starts) > 64:
+            for key in sorted(voice.grain_starts.keys())[:-32]:
+                del voice.grain_starts[key]
+        if previous is None:
+            return nominal
+        file_hop = int(round(self.GRAIN_HOP * voice.file_rate / self.sample_rate))
+        overlap = int(round((self.GRAIN_LENGTH - self.GRAIN_HOP) * voice.file_rate / self.sample_rate))
+        data = voice.data.mean(axis=1)
+        target_start = previous + file_hop
+        if target_start < 0 or target_start + overlap > len(data):
+            return nominal
+        target = data[target_start:target_start + overlap]
+        radius = file_hop // 2
+        best_start = nominal
+        best_score = -1e30
+        for shift in range(-radius, radius + 1, 2):
+            candidate = nominal + shift
+            if candidate < 0 or candidate + overlap > len(data):
+                continue
+            score = float(np.dot(data[candidate:candidate + overlap], target))
+            if score > best_score:
+                best_score = score
+                best_start = candidate
+        return best_start
+
+    # --- ingresso (Mic cue) ---
+    def feed_input(self, block: np.ndarray) -> None:
+        """Aggiunge campioni (frames, canali) letti dall'ingresso; si tiene al massimo un secondo."""
+        block = np.asarray(block, dtype=np.float32)
+        if block.ndim == 1:
+            block = block[:, None]
+        if self.input_buffer.shape[1] != block.shape[1]:
+            self.input_buffer = np.zeros((0, block.shape[1]), dtype=np.float32)
+        self.input_buffer = np.concatenate([self.input_buffer, block], axis=0)[-self.sample_rate:]
+
+    def take_input(self, frames: int, first_channel: int, count: int) -> np.ndarray:
+        available = self.input_buffer[:frames]
+        self.input_buffer = self.input_buffer[frames:]
+        result = np.zeros((frames, count), dtype=np.float32)
+        for index in range(count):
+            channel = first_channel + index
+            if channel < available.shape[1]:
+                result[:len(available), index] = available[:, channel]
+        return result
+
+    def open_input_stream(self, device=None, channels: int = 2):
+        import sounddevice
+        def callback(indata, frames, time_info, status):
+            with self.runtime.lock:
+                self.feed_input(indata.copy())
+        self.input_stream = sounddevice.InputStream(samplerate=self.sample_rate, channels=channels,
+                                                    blocksize=self.block_size, device=device, callback=callback)
+        self.input_stream.start()
+        return self.input_stream
 
     def _apply_effects(self, voice: Voice, cue: Cue, block: np.ndarray) -> np.ndarray:
         effects = self.runtime.get_param(cue, "audio_fx", [])
@@ -334,6 +447,10 @@ class AudioMixer(ActionHandler):
         return self.stream
 
     def close_stream(self) -> None:
+        if self.input_stream is not None:
+            self.input_stream.stop()
+            self.input_stream.close()
+            self.input_stream = None
         if self.stream is not None:
             self.stream.stop()
             self.stream.close()
