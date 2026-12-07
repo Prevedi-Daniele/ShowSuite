@@ -43,7 +43,7 @@ ricontrollati solo in parte (vedi "Audit non completato" in fondo).
   Workspace Templates (2.3), preset e disclosure di Paste Cue Properties (3.3).
 - **Tools (3.1)**: "Load to Time" ha solo la finestra di dialogo (niente barra con slider), "Live fade preview" salva l'impostazione ma il
   motore non la usa ancora; "Black out desktop" non applicabile; auto-patch/unpatch delle luci non fatti (sezione Light).
-- **Video**: effetti 28 su ~90 (mancano tile, droste, spotlight, light tunnel, glass lozenge, keystone, crystallize, ecc.); plugin effetti audio (solo EQ/filtri/delay);
+- **Video**: effetti 58 su ~90 (quasi tutti quelli della tabella del manuale; resi con numpy/OpenCV, non identici ai filtri Core Image: tile, Droste, Spotlight, Keystone, Halftone e distorsioni sono le approssimazioni più lontane); plugin effetti audio (solo EQ/filtri/delay);
   uscita LTC reale su scheda audio; Spout/NDI. (Warping, Mic cue e preserve pitch: vedi sezione sotto.)
 - Collaborazione multiutente (8.1).
 
@@ -228,4 +228,6 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
 - **Preserve pitch**: sintesi granulare overlap-add con allineamento WSOLA (`audio.py`). Qualità da granulatore semplice: possibili artefatti metallici su rate estremi; verificato solo con onde sinusoidali.
 - **Mic cue**: l'ingresso viene letto da `feed_input` / `open_input_stream` (sounddevice) con scelta di primo canale e numero di canali, passa per matrice e livelli come un cue audio. NON provato con un microfono reale; niente monitoraggio con latenza minima, niente patch di ingresso dedicate nell'interfaccia.
 
-**Restano non fatti**: Collaborazione (8.1), NDI/Spout/Syphon, script (cap. 9, scelta dell'utente), LTC reale su scheda audio, plugin effetti audio, circa 60 effetti video, 112 indirizzi OSC, descrizioni dei dispositivi di rete.
+**Restano non fatti**: Collaborazione (8.1), NDI/Spout/Syphon, script (cap. 9, scelta dell'utente), LTC reale su scheda audio, plugin effetti audio, 112 indirizzi OSC, descrizioni dei dispositivi di rete.
+
+**Effetti video, seconda tornata (30 nuovi, totale 58)**: White Point, Highlights/Shadows, Temperature/Tint, Tone Curve, Spot Color, Linear Key, Bokeh/Zoom Blur, Morphology (gradient, min/max), Screen, Bloom/Gloom, Photo Effects, Crystallize/Pointillize, Line Overlay, Light Tunnel, Op/Quad/Reflected/Rotated/Perspective Tile, Nine-Part Stretched/Tiled, Keystone, Glass Lozenge, Droste, Gabor Gradients, Spotlight, Depth of Field, CMYK Halftone. **Onestà**: i test verificano forma, tipo, neutralità dei default dove ha senso e che i parametri cambino l'immagine; NON ho confrontato il risultato visivo con QLab (non disponibile). Tile/Droste/Spotlight/Keystone/Halftone/Photo Effects sono interpretazioni libere, non copie dei filtri Core Image. Mancano: "Circular Wrap" come effetto separato (è la modalità 1 di Twirl), Bump Linear esatto, Nine-Part "flip Y".

@@ -23,7 +23,7 @@ def run(name, frame, **parameters):
 
 def test_effetto_sconosciuto_e_parametro_sconosciuto():
     with pytest.raises(ValueError):
-        videofx.new_effect("Droste")
+        videofx.new_effect("EffettoInesistente")
     with pytest.raises(ValueError):
         videofx.set_parameter(videofx.new_effect("Gamma"), "nope", 1)
 
@@ -140,7 +140,7 @@ def test_osc_effetti():
     api.handle("/cue/7/videoEffectIndex/0/delete", [], client)
     api.handle("/cue/7/videoEffect/Nessuno/delete", [], client)
     assert len(video_cue.params["video_fx"]) == 2
-    api.handle("/cue/7/videoEffects/add", ["Droste"], client)
+    api.handle("/cue/7/videoEffects/add", ["EffettoInesistente"], client)
     assert last_reply(client)[1]["status"] == "error"
     api.handle("/cue/7/videoEffect/Gamma/parameter/inventato", [1], client)
     assert last_reply(client)[1]["status"] == "error"
@@ -207,3 +207,58 @@ def test_drop_shadow():
     frame[8:16, 8:16] = 255
     result = run("DropShadow", frame, Distance=8.0, Angle=-45.0, BlurRadius=0.0, Alpha=1.0)
     assert result[20, 20, 3] > 0 and frame[20, 20, 3] == 0
+
+
+NEW_EFFECTS = ["WhitePoint", "HighlightShadow", "TemperatureTint", "ToneCurve", "SpotColor", "LinearKey", "BokehBlur",
+               "ZoomBlur", "MorphologyGradient", "MorphologyMinMax", "Screen", "BloomGloom", "PhotoEffects",
+               "CrystallizePointillize", "LineOverlay", "LightTunnel", "OpTile", "QuadTiles", "ReflectedTiles",
+               "RotatedTiles", "NinePartStretched", "NinePartTiled", "PerspectiveTile", "KeystoneCorrection",
+               "GlassLozenge", "Droste", "GaborGradients", "Spotlight", "DepthOfField", "CMYKHalftone"]
+IDENTITY_EFFECTS = ["WhitePoint", "HighlightShadow", "TemperatureTint", "ToneCurve", "SpotColor", "NinePartStretched",
+                    "NinePartTiled", "PerspectiveTile", "KeystoneCorrection", "LineOverlay"]
+
+
+@pytest.mark.parametrize("name", NEW_EFFECTS)
+def test_nuovi_effetti_mantengono_forma_e_tipo(name):
+    frame = gradient()
+    result = run(name, frame)
+    assert result.shape == frame.shape and result.dtype == np.uint8
+
+
+@pytest.mark.parametrize("name", IDENTITY_EFFECTS)
+def test_effetti_con_default_neutri(name):
+    frame = gradient()
+    result = run(name, frame)
+    assert np.abs(result.astype(np.int32) - frame.astype(np.int32))[..., :3].max() <= 2 or name == "LineOverlay"
+
+
+def test_modalita_degli_effetti_multi_scelta():
+    frame = gradient()
+    for name, modes in (("Screen", 4), ("BloomGloom", 2), ("PhotoEffects", 8), ("CrystallizePointillize", 2),
+                        ("QuadTiles", 3), ("ReflectedTiles", 4), ("RotatedTiles", 3), ("MorphologyMinMax", 2)):
+        for mode in range(modes):
+            assert run(name, frame, Choose_Effect=mode).shape == frame.shape
+
+
+def test_effetti_specifici_cambiano_l_immagine():
+    frame = gradient()
+    assert not np.array_equal(run("ToneCurve", frame, Point_2_Y=0.9), frame)
+    assert not np.array_equal(run("TemperatureTint", frame, Target_Temperature=9000.0), frame)
+    assert not np.array_equal(run("ZoomBlur", frame, inputAmount=100.0), frame)
+    assert not np.array_equal(run("BloomGloom", frame, inputIntensity=1.0), frame)
+    assert run("MorphologyMinMax", frame, Choose_Effect=0, inputWidth=9.0)[10, 40, 0] <= frame[10, 40, 0]
+    assert run("LinearKey", solid(0, 255, 0, 8))[0, 0, 3] < 255
+    assert run("PhotoEffects", frame, Choose_Effect=3)[5, 5, 0] == run("PhotoEffects", frame, Choose_Effect=3)[5, 5, 1]
+
+
+def test_spot_color_sostituisce():
+    frame = solid(255, 0, 0)
+    result = run("SpotColor", frame, inputCenterColor1=[1.0, 0.0, 0.0, 1.0], inputReplacementColor1=[0.0, 0.0, 1.0, 1.0],
+                 inputCloseness1=0.5)
+    assert result[0, 0, 2] > 200 and result[0, 0, 0] < 50
+
+
+def test_nine_part_grow_e_keystone():
+    frame = gradient()
+    assert not np.array_equal(run("NinePartStretched", frame, Grow_X=20.0), frame)
+    assert not np.array_equal(run("KeystoneCorrection", frame, UL_X=0.2), frame)

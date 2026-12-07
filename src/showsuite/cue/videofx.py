@@ -3,7 +3,7 @@
 Ogni effetto ha un nome di scripting (quello del manuale) e parametri con i nomi di scripting del manuale. QLab li
 implementa con i filtri Core Image di macOS: qui sono riscritti con numpy/OpenCV, quindi il risultato è SIMILE ma
 non identico pixel per pixel. Sono implementati SOLO gli effetti elencati in `EFFECTS`; gli altri del manuale
-(tile, droste, spotlight, light tunnel, glass lozenge, keystone, crystallize, ecc.) NON sono disponibili e `add` li rifiuta.
+(ad es. Circular Wrap come effetto a sé, Depth of Field, CMYK Halftone, Bump Linear esatto) NON sono disponibili e `add` li rifiuta.
 Gli effetti sono applicati in ordine sul frame RGBA (uint8) prima della geometria del layer."""
 from __future__ import annotations
 
@@ -352,6 +352,461 @@ def _drop_shadow(frame, parameters):
     return result
 
 
+def _luminance(rgb: np.ndarray) -> np.ndarray:
+    return rgb[..., 0:1] * 0.299 + rgb[..., 1:2] * 0.587 + rgb[..., 2:3] * 0.114
+
+
+def _white_point(frame, parameters):
+    white = np.maximum(np.array(parameters["inputColor"][:3], dtype=np.float32), 1e-3)
+    return _store(frame, np.clip(_rgb_float(frame) / white, 0.0, 1.0))
+
+
+def _highlight_shadow(frame, parameters):
+    rgb = _rgb_float(frame)
+    luminance = _luminance(rgb)
+    radius = float(parameters["inputRadius"])
+    if radius > 0.0:
+        luminance = cv2.GaussianBlur(luminance[..., 0], (0, 0), radius / 2.0)[..., None]
+    shadow_gain = 1.0 + float(parameters["inputShadowAmount"]) * (1.0 - luminance)
+    highlight_gain = 1.0 - (1.0 - float(parameters["inputHighlightAmount"])) * luminance * 0.5
+    return _store(frame, np.clip(rgb * shadow_gain * highlight_gain, 0.0, 1.0))
+
+
+def _temperature_tint(frame, parameters):
+    delta = (float(parameters["Target_Temperature"]) - float(parameters["Source_Temperature"])) / 8000.0
+    tint = (float(parameters["Target_Tint"]) - float(parameters["Source_Tint"])) / 1000.0
+    gains = np.array([1.0 + delta, 1.0 - tint, 1.0 - delta], dtype=np.float32)
+    return _store(frame, np.clip(_rgb_float(frame) * gains, 0.0, 1.0))
+
+
+def _tone_curve(frame, parameters):
+    xs = [float(parameters["Point_%d_X" % index]) for index in range(5)]
+    ys = [float(parameters["Point_%d_Y" % index]) for index in range(5)]
+    order = np.argsort(xs)
+    table = np.interp(np.linspace(0.0, 1.0, 256), np.array(xs)[order], np.array(ys)[order])
+    result = frame.copy()
+    result[..., :3] = np.clip(table * 255.0 + 0.5, 0, 255).astype(np.uint8)[frame[..., :3]]
+    return result
+
+
+def _spot_color(frame, parameters):
+    rgb = _rgb_float(frame)
+    result = rgb.copy()
+    for index in (1, 2, 3):
+        center = np.array(parameters["inputCenterColor%d" % index][:3], dtype=np.float32)
+        replacement = np.array(parameters["inputReplacementColor%d" % index][:3], dtype=np.float32)
+        closeness = float(parameters["inputCloseness%d" % index])
+        if closeness <= 0.0:
+            continue
+        distance = np.sqrt(((rgb - center) ** 2).sum(axis=2, keepdims=True))
+        weight = np.clip(1.0 - distance / max(closeness, 1e-3), 0.0, 1.0)
+        weight = np.clip(weight * float(parameters["inputContrast%d" % index]), 0.0, 1.0)
+        result = result * (1.0 - weight) + replacement * weight
+    return _store(frame, result)
+
+
+def _linear_key(frame, parameters):
+    rgb = _rgb_float(frame)
+    key_channel = 1 if int(parameters["inputKeyColor"]) == 0 else 2
+    others = [index for index in range(3) if index != key_channel]
+    dominance = rgb[..., key_channel] - np.maximum(rgb[..., others[0]], rgb[..., others[1]])
+    alpha = np.clip(1.0 - (dominance - float(parameters["inputCutoff"]) * 0.1) * float(parameters["inputContrast"]), 0.0, 1.0)
+    result = frame.copy()
+    result[..., 3] = (frame[..., 3].astype(np.float32) * alpha).astype(np.uint8)
+    return result
+
+
+def _bokeh_blur(frame, parameters):
+    radius = int(max(1.0, float(parameters["inputRadius"])))
+    size = radius * 2 + 1
+    kernel = np.zeros((size, size), dtype=np.float32)
+    cv2.circle(kernel, (radius, radius), radius, 1.0, -1)
+    ring = float(parameters["inputRingAmount"])
+    if ring > 0.0 and radius > 2:
+        inner = np.zeros_like(kernel)
+        cv2.circle(inner, (radius, radius), max(1, int(radius * 0.8)), 1.0, -1)
+        kernel = np.clip(kernel - inner * (1.0 - ring), 0.0, 1.0)
+    kernel = kernel / kernel.sum()
+    return cv2.filter2D(frame, -1, kernel, borderType=cv2.BORDER_REFLECT)
+
+
+def _zoom_blur(frame, parameters):
+    height, width = frame.shape[:2]
+    center_x = float(parameters["_protocolInput_X"]) * width
+    center_y = (1.0 - float(parameters["_protocolInput_Y"])) * height
+    amount = float(parameters["inputAmount"])
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    accumulated = np.zeros(frame.shape, dtype=np.float32)
+    steps = 8
+    for step in range(steps):
+        factor = 1.0 - amount / 400.0 * step / steps
+        accumulated += _remap(frame, center_x + (grid_x - center_x) * factor, center_y + (grid_y - center_y) * factor).astype(np.float32)
+    return (accumulated / steps).astype(np.uint8)
+
+
+def _morphology_gradient(frame, parameters):
+    size = int(max(1.0, float(parameters["inputRadius"]))) * 2 + 1
+    kernel = np.ones((size, size), dtype=np.uint8)
+    result = frame.copy()
+    result[..., :3] = cv2.morphologyEx(np.ascontiguousarray(frame[..., :3]), cv2.MORPH_GRADIENT, kernel)
+    return result
+
+
+def _morphology_min_max(frame, parameters):
+    kernel = np.ones((int(max(1.0, float(parameters["inputHeight"]))), int(max(1.0, float(parameters["inputWidth"])))), dtype=np.uint8)
+    result = frame.copy()
+    operation = cv2.erode if int(parameters["Choose_Effect"]) == 0 else cv2.dilate
+    result[..., :3] = operation(np.ascontiguousarray(frame[..., :3]), kernel)
+    return result
+
+
+def _screen(frame, parameters):
+    height, width = frame.shape[:2]
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    center_x = float(parameters["_protocolInput_X"]) * width
+    center_y = (1.0 - float(parameters["_protocolInput_Y"])) * height
+    angle = math.radians(float(parameters["inputAngle"]))
+    cell = max(2.0, float(parameters["inputWidth"]))
+    local_x = (grid_x - center_x) * math.cos(angle) + (grid_y - center_y) * math.sin(angle)
+    local_y = -(grid_x - center_x) * math.sin(angle) + (grid_y - center_y) * math.cos(angle)
+    mode = int(parameters["Choose_Effect"])
+    luminance = _luminance(_rgb_float(frame))[..., 0]
+    if mode == 0:
+        offset_x = (local_x % cell) - cell / 2.0
+        offset_y = (local_y % cell) - cell / 2.0
+        pattern = np.sqrt(offset_x * offset_x + offset_y * offset_y) / (cell / 2.0)
+    elif mode == 1:
+        pattern = np.abs((local_y % cell) - cell / 2.0) / (cell / 2.0)
+    elif mode == 2:
+        pattern = np.minimum(np.abs((local_y % cell) - cell / 2.0), np.abs((local_x % cell) - cell / 2.0)) / (cell / 2.0)
+    else:
+        pattern = np.abs((np.sqrt(local_x * local_x + local_y * local_y) % cell) - cell / 2.0) / (cell / 2.0)
+    sharpness = 1.0 + float(parameters["inputSharpness"]) * 20.0
+    mask = np.clip((luminance * 1.2 - pattern * 0.6) * sharpness + 0.5, 0.0, 1.0)
+    result = frame.copy()
+    result[..., :3] = (mask[..., None] * 255.0).astype(np.uint8)
+    return result
+
+
+def _bloom_gloom(frame, parameters):
+    rgb = _rgb_float(frame)
+    blurred = cv2.GaussianBlur(rgb, (0, 0), max(0.1, float(parameters["inputRadius"]) / 2.0))
+    intensity = float(parameters["inputIntensity"])
+    if int(parameters["Choose_Effect"]) == 0:
+        return _store(frame, np.clip(rgb + blurred * intensity, 0.0, 1.0))
+    return _store(frame, np.clip(rgb - (1.0 - blurred) * intensity * 0.5, 0.0, 1.0))
+
+
+def _photo_effects(frame, parameters):
+    rgb = _rgb_float(frame)
+    luminance = _luminance(rgb)
+    mode = int(parameters["Choose_Effect"])
+    if mode == 0:
+        result = np.clip((luminance - 0.5) * 1.6 + 0.55, 0.0, 1.0) * np.array([0.95, 1.0, 1.1], dtype=np.float32)
+    elif mode == 1:
+        result = rgb * 0.85 + luminance * 0.15 + 0.05
+    elif mode == 2:
+        result = np.clip(rgb * np.array([1.1, 1.0, 0.9], dtype=np.float32) + 0.05, 0.0, 1.0)
+    elif mode == 3:
+        result = np.repeat(luminance, 3, axis=2)
+    elif mode == 4:
+        result = np.repeat(np.clip((luminance - 0.5) * 1.8 + 0.4, 0.0, 1.0), 3, axis=2)
+    elif mode == 5:
+        result = np.clip(rgb * np.array([0.9, 1.0, 1.15], dtype=np.float32) + np.array([0.0, 0.02, 0.05], dtype=np.float32), 0.0, 1.0)
+    elif mode == 6:
+        result = np.repeat(np.clip(luminance * 0.8 + 0.1, 0.0, 1.0), 3, axis=2)
+    else:
+        result = np.clip(rgb * np.array([1.05, 0.95, 0.85], dtype=np.float32), 0.0, 1.0)
+    return _store(frame, np.clip(result, 0.0, 1.0))
+
+
+def _crystallize_pointillize(frame, parameters):
+    height, width = frame.shape[:2]
+    radius = max(2.0, float(parameters["inputRadius"]))
+    cell = int(radius)
+    generator = np.random.default_rng(1)
+    grid_columns = width // cell + 2
+    grid_rows = height // cell + 2
+    seeds_x = (np.arange(grid_columns)[None, :] + generator.uniform(0.0, 1.0, (grid_rows, grid_columns))) * cell
+    seeds_y = (np.arange(grid_rows)[:, None] + generator.uniform(0.0, 1.0, (grid_rows, grid_columns))) * cell
+    grid_y, grid_x = np.mgrid[0:height, 0:width]
+    cell_x = (grid_x // cell).astype(np.int64)
+    cell_y = (grid_y // cell).astype(np.int64)
+    best_distance = np.full((height, width), 1e30, dtype=np.float32)
+    best_x = np.zeros((height, width), dtype=np.int64)
+    best_y = np.zeros((height, width), dtype=np.int64)
+    for offset_y in (-1, 0, 1):
+        for offset_x in (-1, 0, 1):
+            neighbor_x = np.clip(cell_x + offset_x, 0, grid_columns - 1)
+            neighbor_y = np.clip(cell_y + offset_y, 0, grid_rows - 1)
+            candidate_x = seeds_x[neighbor_y, neighbor_x]
+            candidate_y = seeds_y[neighbor_y, neighbor_x]
+            distance = (candidate_x - grid_x) ** 2 + (candidate_y - grid_y) ** 2
+            better = distance < best_distance
+            best_distance = np.where(better, distance, best_distance)
+            best_x = np.where(better, candidate_x.astype(np.int64), best_x)
+            best_y = np.where(better, candidate_y.astype(np.int64), best_y)
+    result = frame[np.clip(best_y, 0, height - 1), np.clip(best_x, 0, width - 1)]
+    if int(parameters["Choose_Effect"]) == 1:
+        inside = best_distance < (radius * 0.5) ** 2
+        background = np.zeros_like(frame)
+        background[..., 3] = frame[..., 3]
+        result = np.where(inside[..., None], result, background)
+    return result
+
+
+def _line_overlay(frame, parameters):
+    gray = cv2.cvtColor(frame[..., :3], cv2.COLOR_RGB2GRAY)
+    edges = cv2.Canny(gray, 50, 150)
+    strength = np.clip(float(parameters["inputEdgeIntensity"]) * 2.0, 0.0, 1.0)
+    result = frame.copy()
+    result[..., :3] = (result[..., :3].astype(np.float32) * (1.0 - strength * (edges[..., None] > 0))).astype(np.uint8)
+    return result
+
+
+def _light_tunnel(frame, parameters):
+    center = {"_protocolInput_X": parameters["Center_X"], "_protocolInput_Y": parameters["Center_Y"]}
+    grid_x, grid_y, delta_x, delta_y, center_x, center_y = _polar_grid(frame, center)
+    radius = max(1.0, float(parameters["inputRadius"]))
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y) + 1e-6
+    angle = np.arctan2(delta_y, delta_x) + math.radians(float(parameters["inputRotation"]))
+    folded = distance % radius
+    return _remap(frame, center_x + folded * np.cos(angle), center_y + folded * np.sin(angle))
+
+
+def _op_tile(frame, parameters):
+    height, width = frame.shape[:2]
+    scale = max(0.1, float(parameters["inputScale"]))
+    tile_width = max(2.0, float(parameters["inputWidth"]) if float(parameters["inputWidth"]) > 1.0 else width / 2.0)
+    angle = math.radians(float(parameters["inputAngle"]))
+    center_x = float(parameters["_protocolInput_X"]) * width
+    center_y = (1.0 - float(parameters["_protocolInput_Y"])) * height
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    local_x = ((grid_x - center_x) * math.cos(angle) + (grid_y - center_y) * math.sin(angle)) / scale
+    local_y = (-(grid_x - center_x) * math.sin(angle) + (grid_y - center_y) * math.cos(angle)) / scale
+    return _remap(frame, center_x + (local_x % tile_width) * 1.0, center_y + (local_y % tile_width) * 1.0)
+
+
+def _quad_tiles(frame, parameters):
+    height, width = frame.shape[:2]
+    tile = max(2.0, float(parameters["inputWidth"]) * 2.0)
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    mode = int(parameters["Choose_Effect"])
+    if mode == 1:
+        source_x = np.abs(((grid_x + tile) % (2 * tile)) - tile)
+        source_y = np.abs(((grid_y + tile) % (2 * tile)) - tile)
+    elif mode == 2:
+        shear = math.tan(math.radians(float(parameters["inputAcuteAngle"]) % 90.0 + 45.0 - 45.0))
+        source_x = (grid_x + grid_y * shear) % tile
+        source_y = grid_y % tile
+    else:
+        source_x = grid_x % tile
+        source_y = grid_y % tile
+    return _remap(frame, source_x, source_y)
+
+
+def _reflected_tiles(frame, parameters):
+    height, width = frame.shape[:2]
+    tile = max(2.0, float(parameters["inputWidth"]) * 2.0)
+    angle = math.radians(float(parameters["inputAngle"]))
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    local_x = grid_x * math.cos(angle) + grid_y * math.sin(angle)
+    local_y = -grid_x * math.sin(angle) + grid_y * math.cos(angle)
+    folds = (2, 3, 4, 6)[int(parameters["Choose_Effect"]) % 4]
+    for _ in range(folds // 2):
+        local_x = np.abs(((local_x + tile) % (2 * tile)) - tile)
+        local_y = np.abs(((local_y + tile) % (2 * tile)) - tile)
+    return _remap(frame, local_x, local_y)
+
+
+def _rotated_tiles(frame, parameters):
+    height, width = frame.shape[:2]
+    tile = max(2.0, float(parameters["inputWidth"]) * 2.0)
+    center_x = float(parameters["_protocolInput_X"]) * width
+    center_y = (1.0 - float(parameters["_protocolInput_Y"])) * height
+    count = (3, 4, 6)[int(parameters["Choose_Effect"]) % 3]
+    angle = math.radians(float(parameters["inputAngle"]))
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    delta_x = grid_x - center_x
+    delta_y = grid_y - center_y
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y)
+    sector = 2.0 * math.pi / count
+    theta = (np.arctan2(delta_y, delta_x) - angle) % sector
+    return _remap(frame, center_x + (distance % tile) * np.cos(theta), center_y + (distance % tile) * np.sin(theta))
+
+
+def _nine_part(frame, parameters, tiled: bool):
+    height, width = frame.shape[:2]
+    left = int(float(parameters["LL_X"]) * width)
+    right = int(float(parameters["UR_X"]) * width)
+    top = int((1.0 - float(parameters["UR_Y"])) * height)
+    bottom = int((1.0 - float(parameters["LL_Y"])) * height)
+    left, right = max(0, min(left, right)), min(width, max(left, right))
+    top, bottom = max(0, min(top, bottom)), min(height, max(top, bottom))
+    if right - left < 1 or bottom - top < 1:
+        return frame
+    grow_x = int(float(parameters["Grow_X"]))
+    grow_y = int(float(parameters["Grow_Y"]))
+    new_width = width
+    new_height = height
+    source_columns = [(0, left), (left, right), (right, width)]
+    source_rows = [(0, top), (top, bottom), (bottom, height)]
+    middle_width = max(1, (right - left) + grow_x)
+    middle_height = max(1, (bottom - top) + grow_y)
+    target_columns = [left, middle_width, width - right]
+    target_rows = [top, middle_height, height - bottom]
+    canvas = np.zeros((sum(target_rows), sum(target_columns), 4), dtype=np.uint8)
+    y_cursor = 0
+    for row_index, (row_start, row_end) in enumerate(source_rows):
+        x_cursor = 0
+        for column_index, (column_start, column_end) in enumerate(source_columns):
+            part = frame[row_start:row_end, column_start:column_end]
+            if part.size > 0:
+                size = (target_columns[column_index], target_rows[row_index])
+                if tiled == True and (row_index == 1 or column_index == 1):
+                    repeats_y = size[1] // max(1, part.shape[0]) + 1
+                    repeats_x = size[0] // max(1, part.shape[1]) + 1
+                    part = np.tile(part, (repeats_y, repeats_x, 1))[:size[1], :size[0]]
+                elif size[0] > 0 and size[1] > 0:
+                    part = cv2.resize(part, size, interpolation=cv2.INTER_LINEAR)
+                canvas[y_cursor:y_cursor + part.shape[0], x_cursor:x_cursor + part.shape[1]] = part
+            x_cursor = x_cursor + target_columns[column_index]
+        y_cursor = y_cursor + target_rows[row_index]
+    offset_x = max(0, (canvas.shape[1] - new_width) // 2)
+    offset_y = max(0, (canvas.shape[0] - new_height) // 2)
+    return np.ascontiguousarray(canvas[offset_y:offset_y + new_height, offset_x:offset_x + new_width])
+
+
+def _nine_part_stretched(frame, parameters):
+    return _nine_part(frame, parameters, False)
+
+
+def _nine_part_tiled(frame, parameters):
+    return _nine_part(frame, parameters, True)
+
+
+def _perspective_tile(frame, parameters):
+    height, width = frame.shape[:2]
+    destination = np.array([[parameters["Top_Left_X"] * width, (1.0 - parameters["Top_Left_Y"]) * height],
+                            [parameters["Top_Right_X"] * width, (1.0 - parameters["Top_Right_Y"]) * height],
+                            [parameters["Bottom_Right_X"] * width, (1.0 - parameters["Bottom_Right_Y"]) * height],
+                            [parameters["Bottom_Left_X"] * width, (1.0 - parameters["Bottom_Left_Y"]) * height]], dtype=np.float32)
+    source = np.array([[0, 0], [width, 0], [width, height], [0, height]], dtype=np.float32)
+    matrix = cv2.getPerspectiveTransform(source, destination)
+    return cv2.warpPerspective(frame, matrix, (width, height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+
+
+def _keystone(frame, parameters):
+    height, width = frame.shape[:2]
+    destination = {}
+    for name in ("UL", "UR", "LL", "LR"):
+        destination[name] = [float(parameters[name + "_X"]) * width, (1.0 - float(parameters[name + "_Y"])) * height]
+    matrix = cv2.getPerspectiveTransform(np.array([[0, 0], [width, 0], [0, height], [width, height]], dtype=np.float32),
+                                         np.array([destination["UL"], destination["UR"], destination["LL"], destination["LR"]], dtype=np.float32))
+    return cv2.warpPerspective(frame, matrix, (width, height), flags=cv2.INTER_LINEAR)
+
+
+def _glass_lozenge(frame, parameters):
+    height, width = frame.shape[:2]
+    start = np.array([parameters["Point_0_X"] * width, (1.0 - parameters["Point_0_Y"]) * height], dtype=np.float32)
+    end = np.array([parameters["Point_1_X"] * width, (1.0 - parameters["Point_1_Y"]) * height], dtype=np.float32)
+    radius = max(1.0, float(parameters["inputRadius"]))
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    segment = end - start
+    length_squared = max(1e-6, float((segment * segment).sum()))
+    parameter = np.clip(((grid_x - start[0]) * segment[0] + (grid_y - start[1]) * segment[1]) / length_squared, 0.0, 1.0)
+    nearest_x = start[0] + parameter * segment[0]
+    nearest_y = start[1] + parameter * segment[1]
+    delta_x = grid_x - nearest_x
+    delta_y = grid_y - nearest_y
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y)
+    factor = np.where(distance < radius, 1.0 - float(parameters["inputRefraction"]) * 0.1 * (1.0 - distance / radius), 1.0)
+    return _remap(frame, nearest_x + delta_x * factor, nearest_y + delta_y * factor)
+
+
+def _droste(frame, parameters):
+    height, width = frame.shape[:2]
+    center_x = (float(parameters["Point_0_X"]) + float(parameters["Point_1_X"])) / 2.0 * width
+    center_y = (1.0 - (float(parameters["Point_0_Y"]) + float(parameters["Point_1_Y"])) / 2.0) * height
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    delta_x = grid_x - center_x
+    delta_y = grid_y - center_y
+    distance = np.sqrt(delta_x * delta_x + delta_y * delta_y) + 1e-6
+    angle = np.arctan2(delta_y, delta_x) + math.radians(float(parameters["inputRotation"]))
+    period = max(1.0, float(parameters["inputPeriodicity"]))
+    folded = np.exp(np.log(distance) % math.log(1.0 + period / 10.0 + 1.0)) * float(parameters["inputZoom"] if float(parameters["inputZoom"]) > 0 else 1.0)
+    return _remap(frame, center_x + folded * np.cos(angle), center_y + folded * np.sin(angle))
+
+
+def _gabor_gradients(frame, parameters):
+    gray = cv2.cvtColor(frame[..., :3], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gradient_x = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
+    gradient_y = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
+    result = frame.copy()
+    result[..., 0] = np.clip(128.0 + gradient_x / 4.0, 0, 255).astype(np.uint8)
+    result[..., 1] = np.clip(128.0 + gradient_y / 4.0, 0, 255).astype(np.uint8)
+    result[..., 2] = 128
+    return result
+
+
+def _spotlight(frame, parameters):
+    height, width = frame.shape[:2]
+    position_x = float(parameters["Light_Pos_X"]) * width
+    position_y = (1.0 - float(parameters["Light_Pos_Y"])) * height
+    point_x = float(parameters["Light_Points_X"]) * width
+    point_y = (1.0 - float(parameters["Light_Points_Y"])) * height
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    radius = max(1.0, math.hypot(point_x - position_x, point_y - position_y) + 1.0)
+    distance = np.sqrt((grid_x - point_x) ** 2 + (grid_y - point_y) ** 2)
+    concentration = max(0.05, float(parameters["inputConcentration"]))
+    intensity = np.clip(1.0 - distance / (radius * 1.5), 0.0, 1.0) ** concentration
+    color = np.array(parameters["inputColor"][:3], dtype=np.float32)
+    lit = _rgb_float(frame) * color * float(parameters["inputBrightness"]) * 2.0 * intensity[..., None]
+    return _store(frame, np.clip(lit, 0.0, 1.0))
+
+
+
+def _depth_of_field(frame, parameters):
+    height, width = frame.shape[:2]
+    first_y = (1.0 - float(parameters["Point_0_Y"])) * height
+    second_y = (1.0 - float(parameters["Point_1_Y"])) * height
+    top, bottom = min(first_y, second_y), max(first_y, second_y)
+    radius = max(0.1, float(parameters["inputRadius"]))
+    blurred = cv2.GaussianBlur(frame, (0, 0), radius / 2.0)
+    rows = np.arange(height, dtype=np.float32)
+    distance = np.maximum(np.maximum(top - rows, rows - bottom), 0.0)
+    weight = np.clip(distance / max(1.0, height * 0.25), 0.0, 1.0)[:, None, None]
+    mixed = frame.astype(np.float32) * (1.0 - weight) + blurred.astype(np.float32) * weight
+    return np.clip(mixed, 0, 255).astype(np.uint8)
+
+
+def _cmyk_halftone(frame, parameters):
+    rgb = _rgb_float(frame)
+    black = 1.0 - rgb.max(axis=2, keepdims=True)
+    removal = float(parameters["inputUCR"])
+    cyan = (1.0 - rgb[..., 0:1] - black * removal)
+    magenta = (1.0 - rgb[..., 1:2] - black * removal)
+    yellow = (1.0 - rgb[..., 2:3] - black * removal)
+    height, width = frame.shape[:2]
+    grid_y, grid_x = np.mgrid[0:height, 0:width].astype(np.float32)
+    cell = max(2.0, float(parameters["inputWidth"]))
+    base = math.radians(float(parameters["inputAngle"]))
+    result = np.ones((height, width, 3), dtype=np.float32)
+    for channel_ink, ink_index, offset in ((cyan, 0, 15.0), (magenta, 1, 75.0), (yellow, 2, 0.0), (black, None, 45.0)):
+        angle = base + math.radians(offset)
+        local_x = grid_x * math.cos(angle) + grid_y * math.sin(angle)
+        local_y = -grid_x * math.sin(angle) + grid_y * math.cos(angle)
+        offset_x = (local_x % cell) - cell / 2.0
+        offset_y = (local_y % cell) - cell / 2.0
+        distance = np.sqrt(offset_x * offset_x + offset_y * offset_y) / (cell / 2.0)
+        dot = (distance < np.sqrt(np.clip(channel_ink[..., 0], 0.0, 1.0))).astype(np.float32)
+        if ink_index is None:
+            result = result * (1.0 - dot[..., None])
+        else:
+            result[..., ink_index] = result[..., ink_index] * (1.0 - dot)
+    return _store(frame, result)
+
+
 EFFECTS = {
     "ColorControls": {"title": "Color Controls", "apply": _color_controls,
                       "parameters": {"inputBrightness": 0.0, "inputContrast": 1.0, "inputAngle": 0.0, "inputSaturation": 1.0}},
@@ -400,6 +855,87 @@ EFFECTS = {
     "DropShadow": {"title": "Drop Shadow", "apply": _drop_shadow,
                    "parameters": {"Distance": 10.0, "Angle": -45.0, "BlurRadius": 5.0, "Alpha": 0.5,
                                   "inputColor": [0.0, 0.0, 0.0, 1.0]}},
+    "WhitePoint": {"title": "White Point", "apply": _white_point, "parameters": {"inputColor": [1.0, 1.0, 1.0, 1.0]}},
+    "HighlightShadow": {"title": "Highlights and Shadows", "apply": _highlight_shadow,
+                        "parameters": {"inputHighlightAmount": 1.0, "inputShadowAmount": 0.0, "inputRadius": 0.0}},
+    "TemperatureTint": {"title": "Temperature and Tint", "apply": _temperature_tint,
+                        "parameters": {"Source_Temperature": 6500.0, "Source_Tint": 0.0,
+                                       "Target_Temperature": 6500.0, "Target_Tint": 0.0}},
+    "ToneCurve": {"title": "Tone Curve", "apply": _tone_curve,
+                  "parameters": {"Point_0_X": 0.0, "Point_0_Y": 0.0, "Point_1_X": 0.25, "Point_1_Y": 0.25,
+                                 "Point_2_X": 0.5, "Point_2_Y": 0.5, "Point_3_X": 0.75, "Point_3_Y": 0.75,
+                                 "Point_4_X": 1.0, "Point_4_Y": 1.0}},
+    "SpotColor": {"title": "Spot Color", "apply": _spot_color,
+                  "parameters": {"inputCenterColor1": [0.0, 0.0, 0.0, 1.0], "inputReplacementColor1": [0.0, 0.0, 0.0, 1.0],
+                                 "inputCloseness1": 0.0, "inputContrast1": 1.0,
+                                 "inputCenterColor2": [0.0, 0.0, 0.0, 1.0], "inputReplacementColor2": [0.0, 0.0, 0.0, 1.0],
+                                 "inputCloseness2": 0.0, "inputContrast2": 1.0,
+                                 "inputCenterColor3": [0.0, 0.0, 0.0, 1.0], "inputReplacementColor3": [0.0, 0.0, 0.0, 1.0],
+                                 "inputCloseness3": 0.0, "inputContrast3": 1.0}},
+    "LinearKey": {"title": "Linear Key", "apply": _linear_key,
+                  "parameters": {"inputKeyColor": 0, "inputCutoff": 1.0, "inputContrast": 2.0}},
+    "BokehBlur": {"title": "Bokeh Blur", "apply": _bokeh_blur,
+                  "parameters": {"inputRadius": 10.0, "inputRingAmount": 0.0, "inputRingSize": 0.1, "inputSoftness": 1.0}},
+    "ZoomBlur": {"title": "Zoom Blur", "apply": _zoom_blur,
+                 "parameters": {"_protocolInput_X": 0.5, "_protocolInput_Y": 0.5, "inputAmount": 20.0}},
+    "MorphologyGradient": {"title": "Morphology Gradient", "apply": _morphology_gradient, "parameters": {"inputRadius": 2.0}},
+    "MorphologyMinMax": {"title": "Morphology Min / Max", "apply": _morphology_min_max,
+                         "parameters": {"Choose_Effect": 0, "inputWidth": 3.0, "inputHeight": 3.0}},
+    "Screen": {"title": "Screen", "apply": _screen,
+               "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5, "inputAngle": 0.0,
+                              "inputWidth": 6.0, "inputSharpness": 0.7}},
+    "BloomGloom": {"title": "Bloom and Gloom", "apply": _bloom_gloom,
+                   "parameters": {"Choose_Effect": 0, "inputRadius": 10.0, "inputIntensity": 0.5}},
+    "PhotoEffects": {"title": "Photo Effects", "apply": _photo_effects, "parameters": {"Choose_Effect": 0}},
+    "CrystallizePointillize": {"title": "Crystallize and Pointillize", "apply": _crystallize_pointillize,
+                               "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5,
+                                              "inputRadius": 20.0}},
+    "LineOverlay": {"title": "Line Overlay", "apply": _line_overlay,
+                    "parameters": {"inputContrast": 1.0, "inputEdgeIntensity": 0.5, "inputThreshold": 0.1,
+                                   "inputNRNoiseLevel": 0.0, "inputNRSharpness": 0.0}},
+    "LightTunnel": {"title": "Light Tunnel", "apply": _light_tunnel,
+                    "parameters": {"Center_X": 0.5, "Center_Y": 0.5, "inputRadius": 100.0, "inputRotation": 0.0}},
+    "OpTile": {"title": "Op Tile", "apply": _op_tile,
+               "parameters": {"_protocolInput_X": 0.5, "_protocolInput_Y": 0.5, "inputAngle": 0.0, "inputScale": 1.0,
+                              "inputWidth": 0.0}},
+    "QuadTiles": {"title": "Quad Tiles", "apply": _quad_tiles,
+                  "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5, "inputAngle": 0.0,
+                                 "inputAcuteAngle": 90.0, "inputWidth": 50.0}},
+    "ReflectedTiles": {"title": "Reflected Tiles", "apply": _reflected_tiles,
+                       "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5,
+                                      "inputAngle": 0.0, "inputWidth": 50.0}},
+    "RotatedTiles": {"title": "Rotated Tiles", "apply": _rotated_tiles,
+                     "parameters": {"Choose_Effect": 0, "_protocolInput_X": 0.5, "_protocolInput_Y": 0.5,
+                                    "inputAngle": 0.0, "inputWidth": 50.0}},
+    "NinePartStretched": {"title": "Nine-Part Stretched", "apply": _nine_part_stretched,
+                          "parameters": {"LL_X": 0.25, "LL_Y": 0.25, "UR_X": 0.75, "UR_Y": 0.75, "Grow_X": 0.0, "Grow_Y": 0.0}},
+    "NinePartTiled": {"title": "Nine-Part Tiled", "apply": _nine_part_tiled,
+                      "parameters": {"LL_X": 0.25, "LL_Y": 0.25, "UR_X": 0.75, "UR_Y": 0.75, "Grow_X": 0.0, "Grow_Y": 0.0,
+                                     "inputFlipYTiles": 0}},
+    "PerspectiveTile": {"title": "Perspective Tile", "apply": _perspective_tile,
+                        "parameters": {"Bottom_Left_X": 0.0, "Bottom_Left_Y": 0.0, "Bottom_Right_X": 1.0, "Bottom_Right_Y": 0.0,
+                                       "Top_Left_X": 0.0, "Top_Left_Y": 1.0, "Top_Right_X": 1.0, "Top_Right_Y": 1.0}},
+    "KeystoneCorrection": {"title": "Keystone Correction", "apply": _keystone,
+                           "parameters": {"Choose_Effect": 0, "UL_X": 0.0, "UL_Y": 1.0, "UR_X": 1.0, "UR_Y": 1.0,
+                                          "LL_X": 0.0, "LL_Y": 0.0, "LR_X": 1.0, "LR_Y": 0.0, "inputFocalLength": 28.0}},
+    "GlassLozenge": {"title": "Glass Lozenge", "apply": _glass_lozenge,
+                     "parameters": {"Point_0_X": 0.3, "Point_0_Y": 0.5, "Point_1_X": 0.7, "Point_1_Y": 0.5,
+                                    "inputRadius": 100.0, "inputRefraction": 1.7}},
+    "Droste": {"title": "Droste", "apply": _droste,
+               "parameters": {"Point_0_X": 0.25, "Point_0_Y": 0.25, "Point_1_X": 0.75, "Point_1_Y": 0.75,
+                              "inputPeriodicity": 1.0, "inputStrands": 1.0, "inputZoom": 1.0, "inputRotation": 0.0}},
+    "GaborGradients": {"title": "Gabor Gradients", "apply": _gabor_gradients, "parameters": {}},
+    "Spotlight": {"title": "Spotlight", "apply": _spotlight,
+                  "parameters": {"inputColor": [1.0, 1.0, 1.0, 1.0], "inputBrightness": 3.0, "inputConcentration": 0.1,
+                                 "Light_Pos_X": 0.5, "Light_Pos_Y": 0.5, "Light_Pos_Z": 0.5,
+                                 "Light_Points_X": 0.5, "Light_Points_Y": 0.5, "Light_Points_Z": 0.0}},
+    "DepthOfField": {"title": "Depth of Field", "apply": _depth_of_field,
+                     "parameters": {"Point_0_X": 0.0, "Point_0_Y": 0.3, "Point_1_X": 1.0, "Point_1_Y": 0.7,
+                                    "inputRadius": 6.0, "inputSaturation": 1.5, "inputUnsharpMaskIntensity": 0.5,
+                                    "inputUnsharpMaskRadius": 2.5}},
+    "CMYKHalftone": {"title": "CMYK Halftone", "apply": _cmyk_halftone,
+                     "parameters": {"_protocolInput_X": 0.5, "_protocolInput_Y": 0.5, "inputAngle": 0.0, "inputWidth": 6.0,
+                                    "inputSharpness": 0.7, "inputGCR": 1.0, "inputUCR": 0.5}},
 }
 
 
