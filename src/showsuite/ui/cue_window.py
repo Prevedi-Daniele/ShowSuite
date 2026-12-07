@@ -481,8 +481,13 @@ AUDITION_CATEGORIES = [("audio", "Audio"), ("video", "Video"), ("midi", "MIDI"),
 class SettingsDialog(QDialog):
     """Impostazioni del workspace (General, OSC, MIDI/MSC, Audition/Override): editor generico dei campi."""
 
-    def __init__(self, workspace: Workspace, parent=None):
+    midi_captured = Signal(int, object)
+    osc_captured = Signal(int, str)
+
+    def __init__(self, workspace: Workspace, parent=None, triggers=None):
         super().__init__(parent)
+        self.triggers = triggers
+        self.capturing: tuple | None = None
         self.setWindowTitle("Impostazioni workspace")
         self.workspace = workspace
         layout = QVBoxLayout(self)
@@ -544,8 +549,8 @@ class SettingsDialog(QDialog):
         tabs.addTab(keyboard_page, "Tastiera")
         controls_page = QWidget()
         controls_layout = QVBoxLayout(controls_page)
-        self.controls_table = QTableWidget(len(WORKSPACE_CONTROLS), 5)
-        self.controls_table.setHorizontalHeaderLabels(["Controllo", "MIDI", "Byte 1", "Byte 2", "Indirizzo OSC"])
+        self.controls_table = QTableWidget(len(WORKSPACE_CONTROLS), 7)
+        self.controls_table.setHorizontalHeaderLabels(["Controllo", "MIDI", "Byte 1", "Byte 2", "Indirizzo OSC", "Capture MIDI", "Capture OSC"])
         midi_map = workspace.settings.get("musical_midi_controls", {})
         osc_map = workspace.settings.get("osc_controls", {})
         for row, (command, label) in enumerate(WORKSPACE_CONTROLS):
@@ -563,6 +568,14 @@ class SettingsDialog(QDialog):
             self.controls_table.setItem(row, 2, QTableWidgetItem(str(mapping.get("byte1", "any"))))
             self.controls_table.setItem(row, 3, QTableWidgetItem(str(mapping.get("byte2", "any"))))
             self.controls_table.setItem(row, 4, QTableWidgetItem(str(osc_map.get(command, ""))))
+            midi_button = QPushButton("Capture…")
+            midi_button.clicked.connect(lambda checked=False, chosen=row: self.toggle_capture("midi", chosen))
+            self.controls_table.setCellWidget(row, 5, midi_button)
+            osc_button = QPushButton("Capture…")
+            osc_button.clicked.connect(lambda checked=False, chosen=row: self.toggle_capture("osc", chosen))
+            self.controls_table.setCellWidget(row, 6, osc_button)
+        self.midi_captured.connect(self.finish_midi_capture)
+        self.osc_captured.connect(self.finish_osc_capture)
         controls_layout.addWidget(self.controls_table)
         tabs.addTab(controls_page, "Controlli")
         broadcast_page = QWidget()
@@ -595,6 +608,54 @@ class SettingsDialog(QDialog):
         export_button = buttons.addButton("Esporta…", QDialogButtonBox.ActionRole)
         export_button.clicked.connect(self.ask_export)
         layout.addWidget(buttons)
+
+    def toggle_capture(self, kind: str, row: int) -> None:
+        """Capture: il prossimo messaggio compatibile viene assegnato al controllo; un secondo clic annulla."""
+        if self.triggers is None:
+            return
+        if self.capturing is not None:
+            previous_kind, previous_row = self.capturing
+            self.cancel_capture()
+            if (previous_kind, previous_row) == (kind, row):
+                return
+        self.capturing = (kind, row)
+        if kind == "midi":
+            self.controls_table.item(row, 2).setText("Waiting...")
+            self.controls_table.item(row, 3).setText("Waiting...")
+            self.triggers.midi_capture = lambda data, chosen=row: self.midi_captured.emit(chosen, data)
+        else:
+            self.controls_table.item(row, 4).setText("Waiting...")
+            self.triggers.osc_capture = lambda address, chosen=row: self.osc_captured.emit(chosen, address)
+
+    def cancel_capture(self) -> None:
+        if self.capturing is None:
+            return
+        kind, row = self.capturing
+        self.capturing = None
+        if self.triggers is not None:
+            self.triggers.midi_capture = None
+            self.triggers.osc_capture = None
+        if kind == "midi":
+            self.controls_table.item(row, 2).setText("any")
+            self.controls_table.item(row, 3).setText("any")
+        else:
+            self.controls_table.item(row, 4).setText("")
+
+    def finish_midi_capture(self, row: int, data) -> None:
+        names = {0x80: "note_off", 0x90: "note_on", 0xB0: "control_change", 0xC0: "program_change"}
+        status_widget = self.controls_table.cellWidget(row, 1)
+        status_widget.setCurrentIndex(max(0, status_widget.findData(names.get(data[0] & 0xF0, ""))))
+        self.controls_table.item(row, 2).setText(str(data[1]))
+        self.controls_table.item(row, 3).setText(str(data[2]) if len(data) > 2 else "any")
+        self.capturing = None
+
+    def finish_osc_capture(self, row: int, address: str) -> None:
+        self.controls_table.item(row, 4).setText(address)
+        self.capturing = None
+
+    def done(self, result: int) -> None:
+        self.cancel_capture()
+        super().done(result)
 
     def keyboard_conflicts(self) -> list:
         """Comandi con la stessa scorciatoia (la scorciatoia vuota non conta)."""
@@ -1279,7 +1340,7 @@ class CueWindow(QMainWindow):
         self.update_status()
 
     def open_settings(self) -> None:
-        dialog = SettingsDialog(self.workspace, self)
+        dialog = SettingsDialog(self.workspace, self, self.services.triggers)
         if dialog.exec() == QDialog.Accepted:
             dialog.apply()
             self.apply_display_size()
@@ -1639,7 +1700,7 @@ def _local_light_bridge(project_path: str):
 
 def main() -> int:
     application = QApplication(sys.argv)
-    options = {"osc_from_workspace": True, "use_audio_device": True, "live_network": True,
+    options = {"osc_from_workspace": True, "announce": True, "use_audio_device": True, "live_network": True,
                "midi_backend": _real_midi_backend()}
     if "--light" in sys.argv:
         light_index = sys.argv.index("--light")

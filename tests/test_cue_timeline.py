@@ -120,3 +120,59 @@ def test_nudge_e_selezione_nella_timeline():
     assert first.pre_wait == 0.01
     editor.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.AltModifier))
     assert first.pre_wait == 0.0
+
+
+def test_timeline_trim_slip_snap_e_pin():
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from showsuite.cue.model import TYPE_AUDIO
+    from showsuite.ui.cue_timeline import LABEL_WIDTH, TimelineEditor
+    workspace, group, first, second = make_timeline()
+    audio = workspace.new_cue(TYPE_AUDIO, parent=group)
+    audio.params.update({"file_target": "a.wav", "media_duration": 20.0, "start_time": 2.0, "end_time": 12.0})
+    audio.pre_wait = 1.0
+    editor = TimelineEditor()
+    editor.load(group)
+    index = editor.ordered_children().index(audio)
+
+    def press(rect_x, y, modifiers=Qt.NoModifier):
+        point = QPointF(rect_x, y)
+        editor.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, point, point, Qt.LeftButton, Qt.LeftButton, modifiers))
+
+    def move(x, y, modifiers=Qt.NoModifier):
+        point = QPointF(x, y)
+        editor.mouseMoveEvent(QMouseEvent(QEvent.MouseMove, point, point, Qt.NoButton, Qt.LeftButton, modifiers))
+
+    rect = editor.child_rect(index)
+    press(rect.left() + 2, rect.center().y())
+    assert editor.drag_mode == "trim_start"
+    move(rect.left() + 2 + 2.0 * editor.pixels_per_second, rect.center().y(), Qt.ShiftModifier)
+    editor.mouseReleaseEvent(None)
+    assert audio.pre_wait == pytest.approx(3.0, abs=0.05) and audio.params["start_time"] == pytest.approx(4.0, abs=0.05)
+    rect = editor.child_rect(index)
+    press(rect.right() - 2, rect.center().y())
+    assert editor.drag_mode == "trim_end"
+    move(rect.right() - 2 - 3.0 * editor.pixels_per_second, rect.center().y(), Qt.ShiftModifier)
+    editor.mouseReleaseEvent(None)
+    assert audio.params["end_time"] == pytest.approx(9.0, abs=0.1)
+    rect = editor.child_rect(index)
+    press(rect.center().x(), rect.center().y(), Qt.AltModifier)
+    assert editor.drag_mode == "slip"
+    before = audio.pre_wait
+    move(rect.center().x() + 1.0 * editor.pixels_per_second, rect.center().y(), Qt.AltModifier)
+    editor.mouseReleaseEvent(None)
+    assert audio.pre_wait == before and audio.params["start_time"] == pytest.approx(5.0, abs=0.05)
+    # snap alla fine di un altro cue
+    editor.selected_children = [audio]
+    first_end = first.pre_wait + first.duration
+    assert editor.snap_time(first_end + 3.0 / editor.pixels_per_second, None) == first_end
+    assert editor.snap_time(first_end + 3.0 / editor.pixels_per_second, None, False) != first_end
+    assert editor.snap_time(first_end + 30.0 / editor.pixels_per_second, None) != first_end
+    editor.selected_children = [audio]
+    editor.toggle_pin()
+    assert editor.ordered_children()[0] is audio
+    editor.toggle_pin()
+    assert editor.ordered_children()[0] is not audio
+    zoom = editor.pixels_per_second
+    editor.zoom(2.0)
+    assert editor.pixels_per_second == pytest.approx(zoom * 2.0)

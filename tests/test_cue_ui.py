@@ -227,3 +227,32 @@ def test_impostazioni_tastiera_e_conflitti():
     dialog.keyboard_editors["pause"].setKeySequence(QKeySequence("H"))
     dialog.apply()
     assert workspace.settings["keyboard_controls"]["pause"] == "H" and workspace.settings["keyboard_controls"]["go"] == "Space"
+
+
+def test_capture_midi_e_osc_nel_dialogo():
+    from showsuite.cue.engine import Runtime
+    from showsuite.cue.model import Workspace
+    from showsuite.cue.triggers import TriggerManager
+    from showsuite.ui.cue_window import SettingsDialog
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    workspace = Workspace("C")
+    manager = TriggerManager(Runtime(workspace))
+    dialog = SettingsDialog(workspace, None, manager)
+    dialog.toggle_capture("midi", 0)
+    assert dialog.controls_table.item(0, 2).text() == "Waiting..."
+    dialog.toggle_capture("midi", 0)
+    assert dialog.controls_table.item(0, 2).text() == "any" and manager.midi_capture is None
+    dialog.toggle_capture("midi", 0)
+    manager.midi_in(bytes([0x90, 61, 99]))
+    QApplication.processEvents()
+    assert dialog.controls_table.cellWidget(0, 1).currentData() == "note_on"
+    assert dialog.controls_table.item(0, 2).text() == "61" and dialog.controls_table.item(0, 3).text() == "99"
+    dialog.toggle_capture("osc", 1)
+    assert dialog.controls_table.item(1, 4).text() == "Waiting..."
+    assert manager.osc_control("/mio/preview") == True
+    QApplication.processEvents()
+    assert dialog.controls_table.item(1, 4).text() == "/mio/preview"
+    dialog.apply()
+    assert workspace.settings["osc_controls"] == {"preview": "/mio/preview"}
+    assert workspace.settings["musical_midi_controls"]["go"] == {"status": "note_on", "byte1": "61", "byte2": "99"}

@@ -313,3 +313,28 @@ def test_fade_editor_percorso_2d():
     assert fade.params["fade_mode"] == "path" and fade.params["path_axes"] == ["translation_x", "scale_x"]
     assert fade.params["path_points"] == [[0.0, 0.0], [50.0, 20.0]]
     assert fade.params["path_merge"] == 25.0 and fade.params["path_smooth"] == True and fade.params["path_loop"] == True
+
+
+def test_warp_editor_edit_and_keys(qtbot_free=None):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    from showsuite.ui.cue_warp_editor import WarpEditor
+    region = {"name": "A", "bounds": [0, 0, 200, 100]}
+    editor = WarpEditor(region)
+    assert region["warp"]["type"] == "perspective"
+    editor.columns_spin.setValue(2)
+    editor._splits_changed()
+    assert len(region["warp"]["points"]) == 6
+    editor.canvas.selected = 0
+    editor.canvas.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.ShiftModifier))
+    assert region["warp"]["points"][0][0] == 10
+    editor.canvas.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_D, Qt.NoModifier))
+    assert editor.canvas.selected == 1
+    editor.type_box.setCurrentIndex(2)
+    editor._type_chosen(2)
+    assert len(region["warp"]["points"]) == 7 * 4
+    editor.reset()
+    assert region["warp"]["points"][0] == [0, 0]
+    editor.grab().save("/tmp/claude-0/-home-claude/b0255772-cd02-5220-a572-c623bc8cc68e/scratchpad/warp.png")
+    editor.close()

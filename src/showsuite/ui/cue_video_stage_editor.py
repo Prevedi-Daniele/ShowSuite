@@ -3,7 +3,7 @@
 In alto gli attributi dello stage (nome, dimensioni, layer, keep rendering, maschera); sotto il canvas con le regioni
 (si trascinano per spostarle, dai bordi per ridimensionarle; i bordi dello stage, il centro e gli altri bordi attirano,
 tenendo Ctrl l'aggancio è disattivato) e i parametri della regione scelta: dimensioni, posizione, edge blend e gamma,
-route di uscita. La scheda Warping (griglia di deformazione) non c'è: il motore ha solo il warp prospettico."""
+route di uscita. Il pulsante Warping apre l'editor a griglia (ui/cue_warp_editor.py)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
                                QLineEdit, QListWidget, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from ..cue.model import Workspace
+from .cue_warp_editor import WarpEditor
 
 REGION_COLORS = ["#2f5fd0", "#d0602f", "#2fa05f", "#a02fa0", "#c0a02f", "#2fa0a0", "#a02f4f", "#6f6f6f"]
 SNAP_DISTANCE = 8.0
@@ -301,6 +302,10 @@ class VideoStageEditor(QWidget):
         buttons.addWidget(self.add_region_button)
         buttons.addWidget(self.delete_region_button)
         side.addLayout(buttons)
+        self.warp_button = QPushButton("Warping…")
+        self.warp_button.clicked.connect(self.open_warp)
+        side.addWidget(self.warp_button)
+        self.warp_editor = None
         self.draw_check = QCheckBox("Disegna regioni (altrimenti sposta)")
         self.draw_check.toggled.connect(self._draw_toggled)
         side.addWidget(self.draw_check)
@@ -544,6 +549,15 @@ class VideoStageEditor(QWidget):
         self.canvas.selected = len(regions) - 1
         self._touch()
         self.canvas.update()
+
+    def open_warp(self) -> None:
+        stage = self.current_stage()
+        index = self.canvas.selected
+        if stage is None or not (0 <= index < len(stage.get("regions", []))):
+            return
+        self.warp_editor = WarpEditor(stage["regions"][index])
+        self.warp_editor.changed.connect(self._touch)
+        self.warp_editor.show()
 
     def delete_region(self) -> None:
         stage = self.current_stage()

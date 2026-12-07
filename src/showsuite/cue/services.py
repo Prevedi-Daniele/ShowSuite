@@ -71,8 +71,12 @@ class MidiInputListener:
 class Services:
     def __init__(self, runtime: Runtime, osc_port: int | None = None, audio_device=None, use_audio_device: bool = False,
                  midi_backend=None, midi_input_port: str | None = None, live_network: bool = False,
-                 video_sink=None, light_bridge=None, osc_from_workspace: bool = False):
+                 video_sink=None, light_bridge=None, osc_from_workspace: bool = False, announce: bool = False,
+                 announcer=None):
         self.runtime = runtime
+        self.announce = announce
+        from .discovery import ServiceAnnouncer
+        self.announcer = announcer if announcer is not None else ServiceAnnouncer()
         self.osc_port = osc_port
         self.osc_from_workspace = osc_from_workspace
         self.audio_device = audio_device
@@ -130,9 +134,13 @@ class Services:
             except OSError as error:
                 self.errors.append("server OSC non avviato: " + str(error))
                 self.osc_server = None
+            if self.osc_server is not None and self.announce == True:
+                if self.announcer.start(self.runtime.workspace.name, ports[0]) == False:
+                    self.errors.append(self.announcer.status)
 
     def restart_osc(self) -> None:
         """Riavvia il server OSC con le impostazioni correnti (dopo la modifica delle impostazioni)."""
+        self.announcer.stop()
         if self.osc_server is not None:
             self.osc_server.stop()
             self.osc_server = None
@@ -166,6 +174,7 @@ class Services:
         return None
 
     def stop(self) -> None:
+        self.announcer.stop()
         if self.osc_server is not None:
             self.osc_server.stop()
             self.osc_server = None

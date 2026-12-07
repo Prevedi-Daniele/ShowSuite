@@ -3,7 +3,7 @@
 Pipeline: ogni Video/Camera/Text cue attivo è un `VideoLayer` disegnato sul canvas dello stage (ordine per `layer`,
 modi di fusione normal/add/multiply/screen, opacità, crop, scala/traslazione/rotazione 3D con quaternione, anchor).
 Le regioni ritagliano lo stage; ogni route manda una regione a un dispositivo (`FrameSink`).
-Richiede numpy + opencv. Approssimazioni dichiarate: warp solo prospettico a 4 angoli (no lineare/Bézier a griglia),
+Richiede numpy + opencv. Approssimazioni dichiarate: warp a griglia in cue/warp.py (Bézier tassellato, punti non collegati); legacy 'corners' a 4 angoli,
 video effects non implementati, Syphon (solo macOS) sostituito da `FrameSink` (finestra Qt / file; NDI e Spout NON
 implementati), Camera usa cv2.VideoCapture. Riproduzione NON provata su proiettori reali."""
 from __future__ import annotations
@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from .geometry import euler_to_quaternion  # noqa: F401  (riesportata per compatibilità)
+from .warp import render_warp
 from .engine import ActionHandler, CueState, Runtime
 from .model import TYPE_CAMERA, TYPE_TEXT, TYPE_VIDEO, Cue
 
@@ -432,7 +433,9 @@ class VideoCompositor(ActionHandler):
                 mask_image = cv2.resize(mask_image, (output.shape[1], output.shape[0]))
                 output[..., :3] = (output[..., :3].astype(np.float32) * (mask_image[..., None] / 255.0)).astype(np.uint8)
         warp = region.get("warp")
-        if warp is not None and len(warp.get("corners", [])) == 4:
+        if warp is not None and "points" in warp:
+            output = render_warp(output, warp)
+        elif warp is not None and len(warp.get("corners", [])) == 4:
             source = np.array([[0, 0], [width, 0], [width, height], [0, height]], dtype=np.float32)
             output = cv2.warpPerspective(output, cv2.getPerspectiveTransform(source, np.array(warp["corners"], dtype=np.float32)),
                                          (width, height))

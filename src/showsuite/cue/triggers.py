@@ -61,6 +61,8 @@ class TriggerManager:
         self.timecode_state: dict[str, dict] = {}
         self.held_keys: dict[str, Cue] = {}
         self.mtc = MtcDecoder()
+        self.midi_capture = None
+        self.osc_capture = None
 
     # --- util ---
     def _cues_with(self, key: str) -> list[Cue]:
@@ -98,6 +100,11 @@ class TriggerManager:
                     return fired
                 if settings.get("use_msc", False) == True:
                     self._handle_msc(data)
+                return fired
+            if self.midi_capture is not None and (data[0] & 0xF0) in (0x80, 0x90, 0xB0, 0xC0):
+                callback = self.midi_capture
+                self.midi_capture = None
+                callback(bytes(data))
                 return fired
             if settings["overrides"].get("midiInput", True) == False:
                 return fired
@@ -177,6 +184,11 @@ class TriggerManager:
             self.run_control(command)
 
     def osc_control(self, address: str) -> bool:
+        if self.osc_capture is not None:
+            callback = self.osc_capture
+            self.osc_capture = None
+            callback(address)
+            return True
         for command, mapped in self.runtime.workspace.settings.get("osc_controls", {}).items():
             if mapped != "" and mapped == address:
                 self.run_control(command)

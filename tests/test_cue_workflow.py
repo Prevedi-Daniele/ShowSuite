@@ -122,3 +122,32 @@ def test_group_rotto_se_un_figlio_e_rotto():
     assert runtime.broken_reason(group) == "un cue nel Group è rotto"
     workspace.delete_cue(child)
     assert runtime.broken_reason(group) == ""
+
+
+def test_timeline_trim_e_slip_su_audio_e_wait():
+    from showsuite.cue.model import TYPE_AUDIO, TYPE_WAIT, Workspace
+    from showsuite.cue.workflow import slip, trim_end, trim_start
+    workspace = Workspace()
+    audio = workspace.new_cue(TYPE_AUDIO)
+    audio.params.update({"file_target": "a.wav", "media_duration": 20.0, "start_time": 2.0, "end_time": 12.0})
+    audio.pre_wait = 1.0
+    assert trim_start(audio, 3.0) == True
+    assert audio.pre_wait == 3.0 and audio.params["start_time"] == 4.0 and audio.params["end_time"] == 12.0
+    assert trim_end(audio, 5.0) == True
+    assert audio.params["end_time"] == 9.0
+    assert slip(audio, 2.0) == True
+    assert audio.params["start_time"] == 6.0 and audio.params["end_time"] == 11.0 and audio.pre_wait == 3.0
+    assert slip(audio, 50.0) == True and audio.params["end_time"] is None and audio.params["start_time"] == 15.0
+    audio.params["slices"] = [{"time": 5.0}]
+    assert slip(audio, 1.0) == False
+    audio.params["slices"] = []
+    audio.params.update({"start_time": 0.0, "end_time": None, "rate": 2.0})
+    assert trim_start(audio, 4.0) == True
+    assert audio.params["start_time"] == 2.0 and audio.pre_wait == 4.0
+    wait = workspace.new_cue(TYPE_WAIT)
+    wait.duration = 10.0
+    wait.pre_wait = 2.0
+    assert trim_start(wait, 5.0) == True and wait.pre_wait == 5.0 and wait.duration == 7.0
+    assert trim_end(wait, 4.0) == True and wait.duration == 4.0
+    assert slip(wait, 1.0) == False
+    assert trim_start(wait, 100.0) == True and wait.duration > 0

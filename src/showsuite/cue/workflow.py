@@ -207,3 +207,68 @@ def gang_move(cue: Cue, key: str, new_value: float, current_value: float, maximu
         levels[member] = max(SILENT_LEVEL, min(maximum, target))
         changed[member] = levels[member]
     return changed
+
+
+# ---------------------------------------------------------------- trim e slip nella Timeline (manuale 2.10)
+MINIMUM_TRIM_LENGTH = 0.05
+
+
+def _media_bounds(cue: Cue):
+    """(start, end, media, rate) per un cue Audio/Video con file di durata nota, altrimenti None."""
+    from .model import TYPE_AUDIO, TYPE_VIDEO
+    media = cue.params.get("media_duration")
+    if cue.cue_type not in (TYPE_AUDIO, TYPE_VIDEO) or not media:
+        return None
+    end = cue.params.get("end_time")
+    return (float(cue.params.get("start_time", 0.0)), float(end) if end is not None else float(media), float(media),
+            max(0.03, float(cue.params.get("rate", 1.0))))
+
+
+def trim_start(cue: Cue, new_pre_wait: float) -> bool:
+    """Trascinare l'inizio: cambiano insieme pre-wait e punto d'inizio (o, senza media, la durata)."""
+    wanted_delta = max(0.0, new_pre_wait) - cue.pre_wait
+    bounds = _media_bounds(cue)
+    if bounds is not None:
+        start, end, media, rate = bounds
+        new_start = min(max(0.0, start + wanted_delta * rate), end - MINIMUM_TRIM_LENGTH * rate)
+        delta = (new_start - start) / rate
+        cue.params["start_time"] = round(new_start, 4)
+        cue.pre_wait = round(max(0.0, cue.pre_wait + delta), 4)
+        return True
+    length = float(cue.duration)
+    if length <= 0:
+        return False
+    delta = min(wanted_delta, length - MINIMUM_TRIM_LENGTH)
+    if cue.pre_wait + delta < 0.0:
+        delta = 0.0 - cue.pre_wait
+    cue.pre_wait = round(cue.pre_wait + delta, 4)
+    cue.duration = round(length - delta, 4)
+    return True
+
+
+def trim_end(cue: Cue, new_length: float) -> bool:
+    """Trascinare la fine: cambia il punto finale (Audio/Video) o la durata; la durata del cue ne segue."""
+    bounds = _media_bounds(cue)
+    if bounds is not None:
+        start, end, media, rate = bounds
+        new_end = min(media, max(start + MINIMUM_TRIM_LENGTH * rate, start + new_length * rate))
+        cue.params["end_time"] = None if abs(new_end - media) < 1e-6 else round(new_end, 4)
+        return True
+    if float(cue.duration) <= 0:
+        return False
+    cue.duration = round(max(MINIMUM_TRIM_LENGTH, new_length), 4)
+    return True
+
+
+def slip(cue: Cue, delta_seconds: float) -> bool:
+    """Sposta il tratto di file usato senza cambiare pre-wait e durata; solo Audio/Video senza slice."""
+    bounds = _media_bounds(cue)
+    if bounds is None or len(cue.params.get("slices", [])) > 0:
+        return False
+    start, end, media, rate = bounds
+    delta = delta_seconds * rate
+    delta = max(0.0 - start, min(media - end, delta))
+    cue.params["start_time"] = round(start + delta, 4)
+    new_end = end + delta
+    cue.params["end_time"] = None if abs(new_end - media) < 1e-6 else round(new_end, 4)
+    return True

@@ -100,3 +100,40 @@ def test_riavvio_osc_applica_la_nuova_porta():
     services.restart_osc()
     assert services.osc_server is None
     services.stop()
+
+
+def test_annuncio_mdns_con_motore_finto():
+    from showsuite.cue.discovery import ServiceAnnouncer
+
+    class FakeEngine:
+        def __init__(self):
+            self.services = []
+            self.closed = False
+
+        def register_service(self, info):
+            self.services.append(info)
+
+        def unregister_service(self, info):
+            self.services.remove(info)
+
+        def close(self):
+            self.closed = True
+
+    engine = FakeEngine()
+    announcer = ServiceAnnouncer(lambda: engine)
+    assert announcer.start("Spettacolo", 53000) == True
+    assert [item["port"] for item in engine.services] == [53000, 53000]
+    assert engine.services[0]["name"].startswith("Spettacolo.")
+    assert "annunciato" in announcer.status
+    announcer.stop()
+    assert engine.services == [] and engine.closed == True and announcer.status == "non avviato"
+
+
+def test_annuncio_mdns_senza_libreria_o_rete():
+    from showsuite.cue.discovery import ServiceAnnouncer
+
+    def broken():
+        raise OSError("nessuna interfaccia")
+
+    announcer = ServiceAnnouncer(broken)
+    assert announcer.start("X", 53000) == False and "non disponibile" in announcer.status
