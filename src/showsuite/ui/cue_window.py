@@ -596,6 +596,7 @@ class SettingsDialog(QDialog):
         broadcast_layout.addWidget(add_button)
         broadcast_layout.addWidget(remove_button)
         tabs.addTab(broadcast_page, "MSC Broadcast")
+        self._build_collaboration(tabs, workspace)
         passcodes = QWidget()
         self.passcode_edit = QPlainTextEdit(json.dumps(workspace.settings["passcodes"], indent=1))
         QVBoxLayout(passcodes).addWidget(self.passcode_edit)
@@ -608,6 +609,70 @@ class SettingsDialog(QDialog):
         export_button = buttons.addButton("Esporta…", QDialogButtonBox.ActionRole)
         export_button.clicked.connect(self.ask_export)
         layout.addWidget(buttons)
+
+    def _build_collaboration(self, tabs, workspace) -> None:
+        settings = workspace.settings["collaboration"]
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.collab_allow = QCheckBox("Consenti connessioni di collaborazione")
+        self.collab_allow.setChecked(settings.get("allow", False) == True)
+        self.collab_ask = QCheckBox("Chiedi prima di accettare un nuovo collaboratore")
+        self.collab_ask.setChecked(settings.get("ask_before_allowing", True) == True)
+        self.collab_port = QSpinBox()
+        self.collab_port.setRange(1024, 65535)
+        self.collab_port.setValue(int(settings.get("port", 53100)))
+        port_row = QHBoxLayout()
+        port_row.addWidget(QLabel("Porta"))
+        port_row.addWidget(self.collab_port)
+        port_row.addStretch(1)
+        self.collab_default = {}
+        default_row = QHBoxLayout()
+        default_row.addWidget(QLabel("Permessi predefiniti"))
+        for key, label in (("view", "Vedi"), ("edit", "Modifica"), ("control", "Controlla")):
+            box = QCheckBox(label)
+            box.setChecked(key in settings.get("default_permissions", ["view"]))
+            self.collab_default[key] = box
+            default_row.addWidget(box)
+        default_row.addStretch(1)
+        self.collab_table = QTableWidget(0, 6)
+        self.collab_table.setHorizontalHeaderLabels(["Nome", "ID macchina", "Indirizzo", "Vedi", "Modifica", "Controlla"])
+        for entry in settings.get("collaborators", []):
+            row = self.collab_table.rowCount()
+            self.collab_table.insertRow(row)
+            for column, key in enumerate(("name", "machine_id", "address")):
+                item = QTableWidgetItem(str(entry.get(key, "")))
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                self.collab_table.setItem(row, column, item)
+            for column, key in enumerate(("view", "edit", "control")):
+                check = QTableWidgetItem("")
+                check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                check.setCheckState(Qt.Checked if entry.get(key, False) == True else Qt.Unchecked)
+                self.collab_table.setItem(row, 3 + column, check)
+        remove = QPushButton("Rimuovi collaboratore")
+        remove.clicked.connect(lambda: self.collab_table.removeRow(self.collab_table.currentRow()))
+        for widget in (self.collab_allow, self.collab_ask):
+            layout.addWidget(widget)
+        layout.addLayout(port_row)
+        layout.addLayout(default_row)
+        layout.addWidget(self.collab_table)
+        layout.addWidget(remove)
+        tabs.addTab(page, "Collaborazione")
+
+    def collaboration_values(self) -> dict:
+        existing = self.workspace.settings["collaboration"]
+        collaborators = []
+        for row in range(self.collab_table.rowCount()):
+            collaborators.append({"name": self.collab_table.item(row, 0).text(), "machine_id": self.collab_table.item(row, 1).text(),
+                                  "address": self.collab_table.item(row, 2).text(),
+                                  "view": self.collab_table.item(row, 3).checkState() == Qt.Checked,
+                                  "edit": self.collab_table.item(row, 4).checkState() == Qt.Checked,
+                                  "control": self.collab_table.item(row, 5).checkState() == Qt.Checked})
+        values = dict(existing)
+        values.update({"allow": self.collab_allow.isChecked(), "ask_before_allowing": self.collab_ask.isChecked(),
+                       "port": int(self.collab_port.value()),
+                       "default_permissions": [key for key, box in self.collab_default.items() if box.isChecked() == True],
+                       "collaborators": collaborators})
+        return values
 
     def toggle_capture(self, kind: str, row: int) -> None:
         """Capture: il prossimo messaggio compatibile viene assegnato al controllo; un secondo clic annulla."""
@@ -809,6 +874,7 @@ class SettingsDialog(QDialog):
                 self.workspace.settings[key] = editor.value()
             else:
                 self.workspace.settings[key] = editor.text()
+        self.workspace.settings["collaboration"] = self.collaboration_values()
         try:
             self.workspace.settings["passcodes"] = json.loads(self.passcode_edit.toPlainText())
         except ValueError:
@@ -818,6 +884,7 @@ class SettingsDialog(QDialog):
 
 class CueWindow(QMainWindow):
     audition_window_needed = Signal(int)
+    collaborator_requested = Signal(object)
 
     def __init__(self, workspace: Workspace | None = None, runtime: Runtime | None = None, services_options: dict | None = None):
         super().__init__()
@@ -827,6 +894,7 @@ class CueWindow(QMainWindow):
         self.services_options = services_options if services_options is not None else {}
         self.services = Services(self.runtime, **self.services_options)
         self.audition_window_needed.connect(lambda number: self.open_monitor("audition", number))
+        self.collaborator_requested.connect(self._on_collaborator_request)
         self.runtime.listeners.append(self._audition_listener)
         self.setWindowTitle("ShowSuite Cue")
         self.resize(1280, 760)
@@ -931,6 +999,7 @@ class CueWindow(QMainWindow):
         self.recent_menu.aboutToShow.connect(self.fill_recent_menu)
         file_menu.addAction("Salva come template…", self.save_as_template)
         file_menu.addAction("Gestisci template…", self.manage_templates)
+        file_menu.addAction("Connetti a workspace…", self.connect_to_workspace, QKeySequence("Shift+Ctrl+K"))
         file_menu.addAction("Launcher", self.show_launcher)
         file_menu.addAction("Salva", self.save_workspace)
         file_menu.addAction("Salva con nome…", lambda: self.save_workspace(ask=True))
@@ -1344,10 +1413,50 @@ class CueWindow(QMainWindow):
         if dialog.exec() == QDialog.Accepted:
             dialog.apply()
             self.apply_display_size()
+            self.services.stop_collaboration()
+            self.services.start_collaboration(ask=self.ask_collaborator)
             if self.services.osc_from_workspace == True:
                 self.services.restart_osc()
                 for message in self.services.errors:
                     self.status_label.setText(message)
+
+    def connect_to_workspace(self) -> None:
+        from .cue_remote import connect_dialog_and_open
+        window = connect_dialog_and_open(self)
+        if window is not None:
+            self.tool_windows["remote"] = window
+
+    def ask_collaborator(self, name: str, machine_id: str, address: str):
+        """Chiamata dal thread di rete: passa la richiesta al thread dell'interfaccia e aspetta la risposta (30 s)."""
+        import threading
+        request = {"name": name, "machine_id": machine_id, "address": address, "event": threading.Event(), "answer": None}
+        self.collaborator_requested.emit(request)
+        request["event"].wait(30.0)
+        return request["answer"]
+
+    def _on_collaborator_request(self, request: dict) -> None:
+        try:
+            request["answer"] = self._prompt_collaborator(request["name"], request["machine_id"], request["address"])
+        finally:
+            request["event"].set()
+
+    def _prompt_collaborator(self, name: str, machine_id: str, address: str):
+        box = QMessageBox(self)
+        box.setWindowTitle("Richiesta di collaborazione")
+        box.setText("%s (%s) vuole collaborare a questo workspace." % (name, address))
+        view = box.addButton("Solo vedere", QMessageBox.AcceptRole)
+        edit = box.addButton("Vedere e modificare", QMessageBox.AcceptRole)
+        everything = box.addButton("Tutto", QMessageBox.AcceptRole)
+        box.addButton("Rifiuta", QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is view:
+            return {"view"}
+        if clicked is edit:
+            return {"view", "edit"}
+        if clicked is everything:
+            return {"view", "edit", "control"}
+        return None
 
     def _show_tool(self, kind: str) -> None:
         from .cue_active import ActiveCuesWindow, WarningsWindow
@@ -1709,6 +1818,7 @@ def main() -> int:
     window = CueWindow(services_options=options)
     window.start_updates()
     window.run_open_cue()
+    window.services.start_collaboration(ask=window.ask_collaborator)
     for message in window.services.errors:
         window.status_label.setText(message)
     window.show()

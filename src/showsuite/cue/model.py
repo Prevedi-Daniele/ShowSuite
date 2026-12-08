@@ -387,7 +387,7 @@ def default_settings() -> dict:
                           "networkExternalOutput": True, "networkLocalInput": True, "networkLocalOutput": True,
                           "timecodeInput": True, "timecodeOutput": True},
             "collaboration": {"allow": False, "ask_before_allowing": True, "restrict_view_in_show_mode": True,
-                              "collaborators": []}}
+                              "port": 53100, "default_permissions": ["view"], "collaborators": []}}
 
 
 def default_keyboard_controls() -> dict:

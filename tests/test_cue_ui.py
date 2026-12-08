@@ -256,3 +256,49 @@ def test_capture_midi_e_osc_nel_dialogo():
     dialog.apply()
     assert workspace.settings["osc_controls"] == {"preview": "/mio/preview"}
     assert workspace.settings["musical_midi_controls"]["go"] == {"status": "note_on", "byte1": "61", "byte2": "99"}
+
+
+def test_impostazioni_collaborazione_roundtrip(qapp_free=None):
+    from showsuite.ui.cue_window import SettingsDialog
+    from showsuite.cue.model import Workspace
+    workspace = Workspace("C")
+    workspace.settings["collaboration"]["collaborators"] = [
+        {"name": "Ada", "machine_id": "A1", "address": "10.0.0.2", "view": True, "edit": False, "control": False}]
+    dialog = SettingsDialog(workspace)
+    dialog.collab_allow.setChecked(True)
+    dialog.collab_port.setValue(53200)
+    dialog.collab_default["edit"].setChecked(True)
+    from PySide6.QtCore import Qt
+    dialog.collab_table.item(0, 5).setCheckState(Qt.Checked)
+    dialog.apply()
+    settings = workspace.settings["collaboration"]
+    assert settings["allow"] == True and settings["port"] == 53200
+    assert settings["default_permissions"] == ["view", "edit"]
+    assert settings["collaborators"][0]["control"] == True and settings["collaborators"][0]["machine_id"] == "A1"
+    dialog.collab_table.removeRow(0)
+    dialog.apply()
+    assert workspace.settings["collaboration"]["collaborators"] == []
+    dialog.close()
+
+
+def test_richiesta_collaboratore_da_thread_di_rete(monkeypatch):
+    import threading
+    from showsuite.ui.cue_window import CueWindow
+    window = CueWindow()
+    monkeypatch.setattr(window, "_prompt_collaborator", lambda name, machine, address: {"view", "edit"})
+    result = {}
+
+    def worker():
+        result["answer"] = window.ask_collaborator("Ada", "A1", "10.0.0.2")
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    from PySide6.QtWidgets import QApplication
+    import time
+    deadline = time.monotonic() + 5.0
+    while thread.is_alive() and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    thread.join(1.0)
+    assert result["answer"] == {"view", "edit"}
+    window.close()

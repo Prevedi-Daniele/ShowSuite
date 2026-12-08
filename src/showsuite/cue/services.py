@@ -77,6 +77,7 @@ class Services:
         self.announce = announce
         from .discovery import ServiceAnnouncer
         self.announcer = announcer if announcer is not None else ServiceAnnouncer()
+        self.collab = None
         self.osc_port = osc_port
         self.osc_from_workspace = osc_from_workspace
         self.audio_device = audio_device
@@ -147,6 +148,25 @@ class Services:
                 if self.announcer.start(self.runtime.workspace.name, ports[0]) == False:
                     self.errors.append(self.announcer.status)
 
+    def start_collaboration(self, ask=None) -> int | None:
+        """Avvia il server di collaborazione se il workspace lo consente. Ritorna la porta o None."""
+        settings = self.runtime.workspace.settings["collaboration"]
+        if settings.get("allow", False) == False:
+            return None
+        from .collab import CollabPrimary
+        self.collab = CollabPrimary(self.runtime, self.api, port=int(settings.get("port", 53100)), ask=ask)
+        try:
+            return self.collab.start()
+        except OSError as error:
+            self.errors.append("collaborazione non avviata: " + str(error))
+            self.collab = None
+            return None
+
+    def stop_collaboration(self) -> None:
+        if self.collab is not None:
+            self.collab.stop()
+            self.collab = None
+
     def restart_osc(self) -> None:
         """Riavvia il server OSC con le impostazioni correnti (dopo la modifica delle impostazioni)."""
         self.announcer.stop()
@@ -183,6 +203,7 @@ class Services:
         return None
 
     def stop(self) -> None:
+        self.stop_collaboration()
         self.announcer.stop()
         if self.osc_server is not None:
             self.osc_server.stop()
