@@ -23,7 +23,9 @@ PATCH_KINDS = [
     ("video_stage", "Stage video", [("name", "Nome", str, "Stage"), ("width", "Larghezza", int, 1920),
                                     ("height", "Altezza", int, 1080), ("regions", "Regioni (JSON)", list, [])]),
     ("video_route", "Route video", [("name", "Nome", str, "Uscita"), ("stage", "Stage (n.)", int, 1),
-                                    ("region", "Regione", str, "")]),
+                                    ("region", "Regione", str, ""), ("output", "Uscita (vuoto / ndi)", str, "")]),
+    ("video_input", "Ingressi video", [("name", "Nome", str, "Ingresso"), ("kind", "Tipo (camera / ndi)", str, "camera"),
+                                       ("source", "Sorgente NDI", str, "")]),
 ]
 
 

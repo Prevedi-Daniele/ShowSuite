@@ -2,7 +2,7 @@
 
 Richiede numpy (+ scipy per l'EQ, soundfile per leggere i file). La riproduzione su scheda audio usa `sounddevice`
 (opzionale, NON provata su hardware): senza, `AudioMixer.render` produce i blocchi per rendering offline/test.
-Preserve pitch: sintesi granulare overlap-add con allineamento di fase WSOLA (qualita' da granulatore semplice, non da libreria professionale). Mic cue: legge
+Preserve pitch: sintesi granulare overlap-add con allineamento di fase WSOLA (qualita' da granulatore semplice, non da libreria professionale). LTC: i cue Timecode LTC sono codificati e mixati sul canale scelto del cue (1 = primo canale) della patch audio (`attach_ltc`). Mic cue: legge
 l'ingresso con `feed_input` (test) o `open_input_stream` (sounddevice, NON provato su hardware). Approssimazioni dichiarate: effetti = EQ parametrico,
 filtri passa-alto/basso, delay; niente plugin AudioUnit/VST; stop "soft" = taglio immediato (senza coda effetti)."""
 from __future__ import annotations
@@ -14,6 +14,7 @@ import numpy as np
 from .engine import ActionHandler, CueState, Runtime
 from .model import TYPE_AUDIO, TYPE_MIC, TYPE_VIDEO, Cue
 from .playback import INFINITE, PlaybackPlan
+from .protocols import ltc_encode_frame
 
 
 def db_to_gain(value: float) -> float:
@@ -101,6 +102,9 @@ class AudioMixer(ActionHandler):
         self.cache: dict[str, tuple] = {}
         self.stream = None
         self.input_stream = None
+        self.ltc_source = None
+        self.ltc_queues: dict = {}
+        self.ltc_states: dict = {}
         self.input_buffer = np.zeros((0, 1), dtype=np.float32)
         self.input_channels = 1
 
@@ -245,6 +249,7 @@ class AudioMixer(ActionHandler):
                 continue
             if mute == False:
                 output += block
+        self._render_ltc(output)
         self._apply_output_mute_solo(output)
         low = db_to_gain(float(self.runtime.workspace.settings.get("min_volume", -60.0)))
         high = db_to_gain(float(self.runtime.workspace.settings.get("max_volume", 12.0)))
@@ -306,6 +311,41 @@ class AudioMixer(ActionHandler):
         voice.matrix_previous = matrix
         mixed = self._apply_effects(voice, cue, mixed)
         return mixed.astype(np.float32)
+
+    # --- uscita LTC su scheda audio (cue Timecode di tipo LTC) ---
+    def attach_ltc(self, hub) -> None:
+        """Collega l'OutputHub: le frame LTC che accoda vengono codificate (biphase-mark) e mixate sul canale della patch."""
+        self.ltc_source = hub
+
+    LTC_LEVEL = 0.5
+    LTC_MAXIMUM_QUEUE_SECONDS = 1.0
+
+    def _render_ltc(self, output: np.ndarray) -> None:
+        if self.ltc_source is not None:
+            pending = list(self.ltc_source.ltc_frames)
+            self.ltc_source.ltc_frames.clear()
+            for patch_number, timecode, format_index, channel in pending:
+                key = (patch_number, max(1, channel))
+                state = self.ltc_states.setdefault(key, {"polarity": 1.0, "residual": 0.0})
+                samples = ltc_encode_frame(timecode, format_index, self.sample_rate, self.LTC_LEVEL, state)
+                queue = self.ltc_queues.setdefault(key, [])
+                queue.extend(samples)
+                maximum = int(self.sample_rate * self.LTC_MAXIMUM_QUEUE_SECONDS)
+                if len(queue) > maximum:
+                    del queue[:len(queue) - maximum]
+        frames = output.shape[0]
+        for (patch_number, channel), queue in self.ltc_queues.items():
+            if len(queue) == 0:
+                continue
+            taken = np.array(queue[:frames], dtype=np.float32)
+            del queue[:frames]
+            patches = self.runtime.workspace.patches["audio"]
+            first = 0
+            if 1 <= patch_number <= len(patches):
+                first = int(patches[patch_number - 1].get("first_channel", 1)) - 1
+            target = first + channel - 1
+            if target < output.shape[1]:
+                output[:len(taken), target] += taken
 
     # --- preserve pitch (sintesi granulare overlap-add, griglia di grani ancorata al contatore globale) ---
     GRAIN_HOP = 256

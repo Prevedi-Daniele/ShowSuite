@@ -116,6 +116,15 @@ class Services:
             compositor.install()
         if mixer is not None and compositor is not None:
             self.runtime.register_handler(TYPE_VIDEO, ChainHandler([mixer, compositor]))
+        if compositor is not None and any(route.get("output", "") == "ndi"
+                                          for route in self.runtime.workspace.patches.get("video_route", [])):
+            try:
+                from .ndi import CompositeSink, NdiSink
+                compositor.sink = CompositeSink([compositor.sink, NdiSink(self.runtime.workspace)])
+            except Exception as error:
+                self.errors.append("NDI non disponibile: " + str(error))
+        if mixer is not None and hasattr(self, "hub"):
+            mixer.attach_ltc(self.hub)
         self.mixer = mixer
         self.compositor = compositor
 

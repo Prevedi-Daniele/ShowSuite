@@ -283,3 +283,27 @@ def test_open_input_stream_con_sounddevice_finto(monkeypatch):
     assert created["channels"] == 4 and mixer.input_buffer.shape == (5, 4)
     mixer.close_stream()
     assert mixer.input_stream is None
+
+
+def test_ltc_su_scheda_audio_roundtrip():
+    from showsuite.cue.model import TYPE_TIMECODE
+    from showsuite.cue.outputs import OutputHub
+    from showsuite.cue.protocols import LtcDecoder
+    from showsuite.cue.qlab_api import QLabApi
+    workspace = Workspace("A")
+    runtime = Runtime(workspace, ManualClock())
+    hub = OutputHub(runtime, QLabApi([runtime]))
+    hub.install()
+    mixer = AudioMixer(runtime, sample_rate=48000, output_channels=4, block_size=480)
+    mixer.install()
+    mixer.attach_ltc(hub)
+    workspace.patches["audio"] = [{"name": "LTC", "first_channel": 3}]
+    cue = workspace.new_cue(TYPE_TIMECODE)
+    cue.params.update({"kind": "ltc", "channel": 2, "format": 1, "start_time": "00:00:10:00"})
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 1.0)
+    assert abs(audio[:, 0]).max() == 0.0 and abs(audio[:, 2]).max() == 0.0
+    assert abs(audio[:, 3]).max() > 0.4
+    found = LtcDecoder(48000).feed(audio[:, 3])
+    assert len(found) >= 10
+    assert found[0][2] >= 9 or found[0][2] == 10

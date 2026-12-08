@@ -4,7 +4,7 @@ Pipeline: ogni Video/Camera/Text cue attivo è un `VideoLayer` disegnato sul can
 modi di fusione normal/add/multiply/screen, opacità, crop, scala/traslazione/rotazione 3D con quaternione, anchor).
 Le regioni ritagliano lo stage; ogni route manda una regione a un dispositivo (`FrameSink`).
 Richiede numpy + opencv. Approssimazioni dichiarate: warp a griglia in cue/warp.py (Bézier tassellato, punti non collegati); legacy 'corners' a 4 angoli,
-video effects non implementati, Syphon (solo macOS) sostituito da `FrameSink` (finestra Qt / file; NDI e Spout NON
+video effects non implementati, Syphon (solo macOS) sostituito da `FrameSink` (finestra Qt / file; NDI (cue/ndi.py, non provato) e Spout NON
 implementati), Camera usa cv2.VideoCapture. Riproduzione NON provata su proiettori reali."""
 from __future__ import annotations
 
@@ -58,13 +58,16 @@ class FileSink(FrameSink):
 class MediaSource:
     """Sorgente di frame RGBA: immagine fissa, video (seek per tempo) o webcam."""
 
-    def __init__(self, path: str, camera_index: int | None = None):
+    def __init__(self, path: str, camera_index: int | None = None, receiver=None):
         self.path = path
+        self.receiver = receiver
         self.capture = None
         self.image: np.ndarray | None = None
         self.last_time = -1.0
         self.last_frame: np.ndarray | None = None
-        if camera_index is not None:
+        if receiver is not None:
+            pass
+        elif camera_index is not None:
             self.capture = cv2.VideoCapture(camera_index)
         else:
             image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
@@ -89,6 +92,8 @@ class MediaSource:
         return frames / rate if frames > 0 else None
 
     def frame_at(self, seconds: float) -> np.ndarray | None:
+        if self.receiver is not None:
+            return self.receiver.latest()
         if self.image is not None:
             return self.image
         if self.capture is None:
@@ -107,6 +112,8 @@ class MediaSource:
         return self.last_frame
 
     def release(self) -> None:
+        if self.receiver is not None:
+            self.receiver.release()
         if self.capture is not None:
             self.capture.release()
 
@@ -219,6 +226,7 @@ class VideoCompositor(ActionHandler):
     def __init__(self, runtime: Runtime, sink: FrameSink | None = None, perspective_distance: float = 2.5):
         self.runtime = runtime
         self.sink = sink if sink is not None else MemorySink()
+        self.ndi_backend = None
         self.sources: dict[str, MediaSource] = {}
         self.perspective_distance = perspective_distance
         self.rendered_stages: set = set()
@@ -258,7 +266,14 @@ class VideoCompositor(ActionHandler):
             return None
         if cue.unique_id not in self.sources:
             if cue.cue_type == TYPE_CAMERA:
-                self.sources[cue.unique_id] = MediaSource("", camera_index=int(cue.params.get("video_input_patch", 1)) - 1)
+                inputs = self.runtime.workspace.patches.get("video_input", [])
+                number = int(cue.params.get("video_input_patch", 1))
+                entry = inputs[number - 1] if 1 <= number <= len(inputs) else {}
+                if entry.get("kind", "camera") == "ndi":
+                    from .ndi import NdiReceiverSource
+                    self.sources[cue.unique_id] = MediaSource("", receiver=NdiReceiverSource(entry.get("source", ""), self.ndi_backend))
+                else:
+                    self.sources[cue.unique_id] = MediaSource("", camera_index=number - 1)
             else:
                 self.sources[cue.unique_id] = MediaSource(cue.params.get("file_target", ""))
         return self.sources[cue.unique_id]

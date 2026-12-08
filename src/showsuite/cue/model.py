@@ -406,7 +406,7 @@ class Workspace:
         self.path = ""
         self.settings = default_settings()
         self.lists: list[Cue] = []
-        self.patches = {"audio": [], "audio_input": [], "video_stage": [], "video_route": [], "midi": [], "network": [],
+        self.patches = {"audio": [], "audio_input": [], "video_input": [], "video_stage": [], "video_route": [], "midi": [], "network": [],
                         "audio_map": [], "light": {}}
         self.active_list_id = ""
         self.modified = False

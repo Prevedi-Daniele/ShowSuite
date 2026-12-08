@@ -398,6 +398,6 @@ class TimecodeHandler(ActionHandler):
             timecode = seconds_to_timecode(position, state.tc_format)
             if timecode != state.tc_last_frame:
                 state.tc_last_frame = timecode
-                ltc_patch = self.runtime.routed_patch(state.cue, "ltc", int(params.get("audio_output_patch", 1)))
+                ltc_patch = runtime.routed_patch(state.cue, "ltc", int(params.get("audio_output_patch", 1)))
                 if ltc_patch is not None:
-                    self.hub.ltc_frames.append((ltc_patch, timecode, state.tc_format))
+                    self.hub.ltc_frames.append((ltc_patch, timecode, state.tc_format, int(params.get("channel", 1))))
