@@ -307,3 +307,54 @@ def test_ltc_su_scheda_audio_roundtrip():
     found = LtcDecoder(48000).feed(audio[:, 3])
     assert len(found) >= 10
     assert found[0][2] >= 9 or found[0][2] == 10
+
+
+class FakePluginBackend:
+    def __init__(self):
+        self.made = []
+        self.blocks = 0
+
+    def make_effect(self, effect):
+        self.made.append(effect)
+        return {"gain": float(effect.get("parameters", {}).get("gain", 2.0))}
+
+    def process(self, board, block, sample_rate):
+        self.blocks = self.blocks + 1
+        return (block * board["gain"]).astype(np.float32)
+
+
+def test_effetto_plugin_con_backend_finto_e_istanza_unica(tmp_path):
+    runtime, mixer, cue = make_sine(tmp_path)
+    cue.params["rate"] = 1.0
+    cue.params["audio_fx"] = [{"type": "plugin", "path": "x.vst3", "parameters": {"gain": 0.5}}]
+    mixer.plugin_backend = FakePluginBackend()
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 0.2)
+    assert len(mixer.plugin_backend.made) == 1 and mixer.plugin_backend.blocks > 1
+    assert 0.2 < abs(audio[:, 0]).max() < 0.3
+
+
+def test_effetto_plugin_senza_libreria_lascia_passare_il_segnale(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "pedalboard", None)
+    runtime, mixer, cue = make_sine(tmp_path)
+    cue.params["rate"] = 1.0
+    cue.params["audio_fx"] = [{"type": "builtin", "name": "Reverb"}]
+    runtime.start_cue(cue)
+    audio = render_offline(runtime, mixer, 0.2)
+    assert abs(audio[:, 0]).max() > 0.4
+
+
+def test_audioplugins_backend_reale_errori_e_nome_sconosciuto(monkeypatch):
+    import sys, types
+    from showsuite.cue import audioplugins
+    fake = types.SimpleNamespace(Pedalboard=lambda plugins: plugins, Reverb=lambda: types.SimpleNamespace(room_size=0.0),
+                                 load_plugin=lambda path: types.SimpleNamespace(parameters={"a": 1}))
+    monkeypatch.setitem(sys.modules, "pedalboard", fake)
+    backend = audioplugins.PedalboardBackend()
+    board = backend.make_effect({"type": "builtin", "name": "Reverb", "parameters": {"room_size": 0.7}})
+    assert board[0].room_size == 0.7
+    with pytest.raises(audioplugins.PluginUnavailable):
+        backend.make_effect({"type": "builtin", "name": "Inesistente"})
+    assert backend.parameter_names("x.vst3") == ["a"]
+    assert audioplugins.plugin_errors({"errors": {"k": "boom"}}) == ["boom"]

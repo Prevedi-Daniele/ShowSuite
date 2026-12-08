@@ -12,6 +12,7 @@ audio = ["numpy>=1.26", "scipy>=1.11", "soundfile>=0.12", "sounddevice>=0.4"]
 video = ["opencv-python>=4.8", "python-mpv>=1.0", "pillow>=10.0"]
 network = ["zeroconf>=0.130"]
 ndi = ["cyndilib>=0.0.7"]
+plugins = ["pedalboard>=0.9"]
 dev = ["pytest>=8"]
 
 [build-system]

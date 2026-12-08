@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 
 from showsuite.cue.model import TYPE_AUDIO, Workspace
+from PySide6.QtCore import Qt
 
 
 def make_cue():
@@ -98,7 +99,7 @@ def test_inspector_mostra_le_schede_solo_per_cue_audio():
     inspector = Inspector(workspace)
     inspector.load(cue)
     titles = [inspector.tabs.tabText(index) for index in range(inspector.tabs.count())]
-    assert titles[-4:] == ["Livelli", "Slice", "Envelope", "Oggetti"]
+    assert titles[-5:] == ["Livelli", "Slice", "Envelope", "Oggetti", "Effetti audio"]
     other = workspace.new_cue("wait")
     inspector.load(other)
     assert inspector.tabs.count() == 3
@@ -338,3 +339,38 @@ def test_warp_editor_edit_and_keys(qtbot_free=None):
     assert region["warp"]["points"][0] == [0, 0]
     editor.grab().save("/tmp/claude-0/-home-claude/b0255772-cd02-5220-a572-c623bc8cc68e/scratchpad/warp.png")
     editor.close()
+
+
+def test_audio_effects_editor_aggiunge_modifica_e_sposta():
+    from showsuite.cue.model import TYPE_AUDIO, Workspace
+    from showsuite.ui.cue_audio_effects import AudioEffectsEditor, new_effect, parameter_rows, set_parameter
+    workspace = Workspace("A")
+    cue = workspace.new_cue(TYPE_AUDIO)
+    editor = AudioEffectsEditor()
+    editor.load(cue)
+    seen = []
+    editor.changed.connect(lambda: seen.append(1))
+    editor.kind_box.setCurrentIndex(editor.kind_box.findData("delay"))
+    editor.add_effect()
+    editor.kind_box.setCurrentIndex(editor.kind_box.findData("builtin"))
+    editor.add_effect()
+    assert [item["type"] for item in cue.params["audio_fx"]] == ["delay", "builtin"]
+    editor.list.setCurrentRow(0)
+    editor.table.item(0, 1).setText("0,5")
+    assert cue.params["audio_fx"][0]["time"] == 0.5
+    editor.table.item(0, 1).setText("abc")
+    assert cue.params["audio_fx"][0]["time"] == 0.5
+    editor.move_effect(1)
+    assert cue.params["audio_fx"][1]["type"] == "delay"
+    editor.list.setCurrentRow(0)
+    editor.table.item(1, 1).setText('{"room_size": 0.4}')
+    assert cue.params["audio_fx"][0]["parameters"] == {"room_size": 0.4}
+    editor.list.item(0).setCheckState(Qt.Unchecked)
+    assert cue.params["audio_fx"][0]["enabled"] == False
+    editor.remove_effect()
+    assert len(cue.params["audio_fx"]) == 1 and len(seen) >= 5
+    assert parameter_rows(new_effect("plugin"))[0] == ("path", "")
+    with pytest.raises(ValueError):
+        set_parameter(new_effect("builtin"), "name", "Inesistente")
+    with pytest.raises(ValueError):
+        set_parameter(new_effect("builtin"), "parameters", "[1]")

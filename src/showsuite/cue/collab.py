@@ -331,11 +331,11 @@ class CollabPrimary:
             with self.runtime.lock:
                 snapshot = self.runtime.workspace.to_dict()
                 snapshot["settings"] = {key: value for key, value in snapshot["settings"].items() if key not in PROTECTED_SETTINGS}
-                state = flatten(self.runtime.workspace)
-            send_line(connection, {"type": "welcome", "permissions": sorted(permissions), "snapshot": snapshot,
-                                   "workspace_id": self.runtime.workspace.workspace_id}, write_lock)
+                send_line(connection, {"type": "welcome", "permissions": sorted(permissions), "snapshot": snapshot,
+                                       "workspace_id": self.runtime.workspace.workspace_id}, write_lock)
+                # l'iscrizione avviene sotto lo stesso lock dello snapshot, cosi' nessuna modifica va persa nel mezzo
+                self.collaborators.append(collaborator)
             send_line(connection, {"type": "status", "status": self.run_status()}, write_lock)
-            self.collaborators.append(collaborator)
             self.broadcast({"type": "selections", "selections": self.selections()})
             for message in lines:
                 self._handle(collaborator, message)

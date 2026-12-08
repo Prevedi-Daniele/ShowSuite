@@ -88,6 +88,7 @@ class Voice:
         self.finished = False
         self.ending = False
         self.live = False
+        self.plugin_state: dict = {}
         self.sample_counter = 0
         self.grain_starts: dict = {}
 
@@ -103,6 +104,7 @@ class AudioMixer(ActionHandler):
         self.stream = None
         self.input_stream = None
         self.ltc_source = None
+        self.plugin_backend = None
         self.ltc_queues: dict = {}
         self.ltc_states: dict = {}
         self.input_buffer = np.zeros((0, 1), dtype=np.float32)
@@ -458,6 +460,9 @@ class AudioMixer(ActionHandler):
                     zi = np.zeros((max(len(a), len(b)) - 1, result.shape[1]))
                 result, zi = lfilter(b, a, result, axis=0, zi=zi)
                 voice.filter_state[key] = zi
+            elif kind in ("plugin", "builtin"):
+                from .audioplugins import apply_effect
+                result = apply_effect(voice.plugin_state, index, effect, result, self.sample_rate, self.plugin_backend)
             elif kind == "delay":
                 delay_samples = max(1, int(float(effect.get("time", 0.25)) * self.sample_rate))
                 feedback = float(effect.get("feedback", 0.3))

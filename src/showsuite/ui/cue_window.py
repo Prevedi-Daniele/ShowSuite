@@ -126,9 +126,11 @@ class Inspector(QWidget):
         self.params_editor = ParamEditor()
         self.params_editor.changed.connect(self.changed.emit)
         self.tabs.addTab(self.params_editor, "Parametri")
+        from .cue_audio_effects import AudioEffectsEditor
         from .cue_editors import EnvelopeEditor, LevelsEditor, ObjectsEditor, SliceEditor, VideoEffectsEditor, VideoGeometryEditor
         self.media_editors = {"Livelli": LevelsEditor(workspace), "Slice": SliceEditor(),
-                              "Envelope": EnvelopeEditor(), "Oggetti": ObjectsEditor(workspace)}
+                              "Envelope": EnvelopeEditor(), "Oggetti": ObjectsEditor(workspace),
+                              "Effetti audio": AudioEffectsEditor()}
         from .cue_message_editors import FadeEditor, MidiEditor, NetworkEditor
         self.type_editors = {"network": {"Network": NetworkEditor()}, "midi": {"MIDI": MidiEditor()},
                              "fade": {"Fade": FadeEditor()},
