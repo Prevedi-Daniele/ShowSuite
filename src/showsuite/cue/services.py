@@ -78,6 +78,7 @@ class Services:
         from .discovery import ServiceAnnouncer
         self.announcer = announcer if announcer is not None else ServiceAnnouncer()
         self.collab = None
+        self.collab_announcer = None
         self.osc_port = osc_port
         self.osc_from_workspace = osc_from_workspace
         self.audio_device = audio_device
@@ -156,13 +157,22 @@ class Services:
         from .collab import CollabPrimary
         self.collab = CollabPrimary(self.runtime, self.api, port=int(settings.get("port", 53100)), ask=ask)
         try:
-            return self.collab.start()
+            port = self.collab.start()
+            if self.announce == True:
+                from .discovery import COLLAB_SERVICE_TYPES, ServiceAnnouncer
+                self.collab_announcer = ServiceAnnouncer(service_types=COLLAB_SERVICE_TYPES, app_name="ShowSuite Collaboration")
+                if self.collab_announcer.start(self.runtime.workspace.name, port) == False:
+                    self.errors.append("collaborazione: " + self.collab_announcer.status)
+            return port
         except OSError as error:
             self.errors.append("collaborazione non avviata: " + str(error))
             self.collab = None
             return None
 
     def stop_collaboration(self) -> None:
+        if self.collab_announcer is not None:
+            self.collab_announcer.stop()
+            self.collab_announcer = None
         if self.collab is not None:
             self.collab.stop()
             self.collab = None

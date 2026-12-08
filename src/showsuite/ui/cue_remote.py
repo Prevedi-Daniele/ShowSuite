@@ -12,6 +12,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFo
                                QMainWindow, QMessageBox, QPushButton, QSpinBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
+from PySide6.QtWidgets import QCheckBox, QComboBox
+
+from ..cue import discovery
 from ..cue.collab import CollabRemote
 
 COLUMNS = ["", "Numero", "Nome", "Tipo", "Collaboratori"]
@@ -30,14 +33,36 @@ class ConnectDialog(QDialog):
         self.port_spin.setRange(1024, 65535)
         self.port_spin.setValue(53100)
         self.name_edit = QLineEdit("Collaboratore")
+        self.found_box = QComboBox()
+        self.found_box.activated.connect(self._found_chosen)
+        self.search_button = QPushButton("Cerca in rete")
+        self.search_button.clicked.connect(self.search)
+        self.full_check = QCheckBox("Editor completo (Inspector, Timeline, patch)")
+        self.full_check.setChecked(True)
+        self.browse_backend = None
+        form.addRow(self.search_button, self.found_box)
         form.addRow("Indirizzo del primary", self.host_edit)
         form.addRow("Porta", self.port_spin)
         form.addRow("Il tuo nome", self.name_edit)
         layout.addLayout(form)
+        layout.addWidget(self.full_check)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def search(self) -> None:
+        self.found_box.clear()
+        for entry in discovery.browse_primaries(2.0, backend=self.browse_backend):
+            self.found_box.addItem("%s (%s:%d)" % (entry["name"], entry["host"], entry["port"]), entry)
+        if self.found_box.count() > 0:
+            self._found_chosen(0)
+
+    def _found_chosen(self, index: int) -> None:
+        entry = self.found_box.itemData(index)
+        if entry is not None:
+            self.host_edit.setText(entry["host"])
+            self.port_spin.setValue(int(entry["port"]))
 
     def values(self) -> tuple:
         return self.host_edit.text().strip(), int(self.port_spin.value()), self.name_edit.text().strip()
@@ -200,7 +225,54 @@ def connect_dialog_and_open(parent=None):
     if connected == False:
         QMessageBox.warning(parent, "Connetti a workspace", remote.denied_reason or "Connessione non riuscita")
         return None
+    if dialog.full_check.isChecked() == True:
+        editor = RemoteEditor(remote)
+        editor.start()
+        return editor
     window = RemoteWindow(remote)
     window.start()
     window.show()
     return window
+
+
+class RemoteEditor(QWidget):
+    """Editor completo da remoto: la vera finestra Cue sulla replica, con un runtime che inoltra i comandi al primary.
+    Le modifiche locali vengono inviate ogni 300 ms (se hai il permesso Modifica; altrimenti la replica viene ripristinata)."""
+
+    def __init__(self, remote: CollabRemote):
+        super().__init__()
+        from ..cue.remote_runtime import RemoteRuntime
+        from .cue_window import CueWindow
+        self.remote = remote
+        self.runtime = RemoteRuntime(remote.workspace, remote)
+        self.window = CueWindow(remote.workspace, self.runtime, {"announce": False})
+        self.window.setWindowTitle("Remote - %s (%s)" % (remote.workspace.name, ", ".join(sorted(remote.permissions))))
+        self.window.setStyleSheet("QMainWindow { border: 3px solid %s; }" % PURPLE)
+        self.window.services.errors = []
+        self.window.refresh_tree()
+        self.change_pending = False
+        self.remote.on_change = self._remote_changed
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+
+    def _remote_changed(self) -> None:
+        self.change_pending = True
+
+    def tick(self) -> None:
+        if self.change_pending == True:
+            self.change_pending = False
+            self.window.refresh_tree()
+        self.remote.push_local_changes()
+
+    def start(self) -> None:
+        self.window.timer.start()
+        self.timer.start(300)
+        self.window.show()
+
+    def close(self) -> bool:
+        self.timer.stop()
+        self.remote.on_change = None
+        self.window.timer.stop()
+        result = self.window.close()
+        self.remote.close()
+        return result

@@ -137,3 +137,44 @@ def test_annuncio_mdns_senza_libreria_o_rete():
 
     announcer = ServiceAnnouncer(broken)
     assert announcer.start("X", 53000) == False and "non disponibile" in announcer.status
+
+
+def test_collaborazione_avviata_e_fermata_dai_servizi():
+    from showsuite.cue.engine import ManualClock, Runtime
+    from showsuite.cue.model import Workspace
+    from showsuite.cue.services import Services
+    workspace = Workspace("Spettacolo")
+    assert Services(Runtime(workspace, ManualClock()), announce=False).start_collaboration() is None
+    workspace.settings["collaboration"].update({"allow": True, "port": 0})
+    services = Services(Runtime(workspace, ManualClock()), announce=False)
+    assert services.start_collaboration() > 0
+    services.stop_collaboration()
+    assert services.collab is None and services.collab_announcer is None
+
+
+def test_annuncio_collaborazione_usa_il_tipo_dedicato():
+    from showsuite.cue.discovery import COLLAB_SERVICE_TYPES, ServiceAnnouncer
+    registered = []
+
+    class FakeEngine:
+        def register_service(self, info):
+            registered.append(info)
+        def unregister_service(self, info):
+            registered.remove(info)
+        def close(self):
+            pass
+
+    announcer = ServiceAnnouncer(engine_factory=FakeEngine, service_types=COLLAB_SERVICE_TYPES, app_name="X")
+    assert announcer.start("Teatro", 53100) == True
+    assert [item["type"] for item in registered] == ["_showsuite-collab._tcp.local."]
+    announcer.stop()
+    assert registered == []
+
+
+def test_browse_primaries_con_backend_finto_e_senza_zeroconf(monkeypatch):
+    from showsuite.cue import discovery
+    result = discovery.browse_primaries(0.1, backend=lambda timeout: [{"name": "Teatro", "host": "10.0.0.5", "port": 53100}])
+    assert result[0]["host"] == "10.0.0.5"
+    import sys
+    monkeypatch.setitem(sys.modules, "zeroconf", None)
+    assert discovery.browse_primaries(0.1) == []
