@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from ..cue.curves import CURVE_TYPES, default_curve, evaluate
 from ..cue.model import Cue
+from ..cue.netdevices import command_message, device_commands, device_names
 
 MINUS_INFINITY = -200.0
 MIDI_STATUS_NAMES = ["Note Off", "Note On", "Key Pressure", "Control Change", "Program Change", "Channel Pressure",
@@ -267,6 +268,13 @@ class NetworkEditor(BoundEditor):
             self.kind.addItem(label, value)
         self.message = self.bind(QLineEdit(), "message", "text")
         self.message.setPlaceholderText("/cue/1/start   oppure   /fader #v#")
+        self.device_box = QComboBox()
+        self.device_box.addItem("(nessuno)", "")
+        for device_name in device_names():
+            self.device_box.addItem(device_name, device_name)
+        self.command_box = QComboBox()
+        self.device_box.currentIndexChanged.connect(self._device_chosen)
+        self.command_box.activated.connect(self._command_chosen)
         self.fade_type = self.bind(QComboBox(), "fade_type", "index")
         self.fade_type.addItems(["Nessun fade", "Fade 1D (#v#)", "Fade 2D (#x# #y#)", "Resend (ripeti)"])
         self.number_type = self.bind(QComboBox(), "number_type", "index")
@@ -278,6 +286,8 @@ class NetworkEditor(BoundEditor):
         self.curve.changed.connect(self.changed.emit)
         layout.addRow("Patch di rete", self.patch)
         layout.addRow("Protocollo", self.kind)
+        layout.addRow("Dispositivo", self.device_box)
+        layout.addRow("Comando", self.command_box)
         layout.addRow("Messaggio", self.message)
         layout.addRow("Fade", self.fade_type)
         layout.addRow("Tipo numeri", self.number_type)
@@ -296,6 +306,24 @@ class NetworkEditor(BoundEditor):
             button.clicked.connect(lambda checked=False, function=action: self.transform_path(function))
             tools.addWidget(button)
         layout.addRow(tools)
+
+    def _device_chosen(self) -> None:
+        """Riempie l'elenco comandi del dispositivo (modello da verificare sul manuale, vedi cue/netdevices.py)."""
+        self.command_box.clear()
+        for title, text in device_commands(self.device_box.currentData() or ""):
+            self.command_box.addItem(title, title)
+        self.command_box.setCurrentIndex(-1)
+
+    def _command_chosen(self, index: int) -> None:
+        """Scrive protocollo e messaggio del comando scelto nei campi del cue."""
+        if self.cue is None or index < 0:
+            return
+        fields = command_message(self.device_box.currentData() or "", self.command_box.itemData(index))
+        if len(fields) == 0:
+            return
+        self.kind.setCurrentIndex(self.kind.findData(fields["message_kind"]))
+        self.message.setText(fields["message"])
+        self._write("message", fields["message"])
 
     def _path_changed(self) -> None:
         if self.cue is not None and self._loading == False:
