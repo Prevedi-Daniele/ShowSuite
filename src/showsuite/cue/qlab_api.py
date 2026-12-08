@@ -12,6 +12,7 @@ from .engine import ORIGIN_OSC, Runtime
 from .model import (GROUP_PLAYLIST, COLORS, CUE_TYPES, TYPE_CART, TYPE_LIST, TYPE_GROUP, Cue, DuplicateNumberError,
                     InvalidNumberError)
 from .osc import Impulse, has_wildcard, pattern_matches
+from .osc_extras import EXTRA_NAMES, ExtraError, read_or_write
 from .playback import INFINITE
 
 SESSION_TIMEOUT = 61.0
@@ -556,6 +557,8 @@ class QLabApi:
             working = working[:-1]
         name = working[0]
         subpath = working[1:]
+        if name in EXTRA_NAMES and name not in CUE_EXTRA_NAMES and name not in PARAM_PROPS and not (name in ("mute", "solo") and len(subpath) > 0):
+            return self._cue_more(runtime, cues, name, subpath, arguments, permissions, plural)
         if name in CUE_EXTRA_NAMES or (name in ("mute", "solo") and len(subpath) > 0):
             return self._cue_extras(runtime, cues, parts, arguments, permissions, plural)
         if name in ("audioMap", "audioMapID", "audioMapName", "audioMapNumber", "object", "objectID", "objects"):
@@ -1422,6 +1425,25 @@ class QLabApi:
         return {"status": "ok", "data": [item["data"] for item in collected], "discrete": collected[0]["discrete"]}
 
     # ------------------------------------------------------------------ proprietà aggiuntive dei cue
+    def _cue_more(self, runtime: Runtime, cues: list, name: str, subpath: list, arguments: list, permissions: set,
+                  plural: bool) -> dict:
+        """Proprietà aggiuntive (cue/osc_extras.py)."""
+        writing = len(arguments) > 0
+        self._need(permissions, "edit" if writing == True else "view")
+        collected = []
+        for cue in cues:
+            try:
+                value, written = read_or_write(self, runtime, cue, name, subpath, arguments)
+            except ExtraError as error:
+                raise ApiError(str(error))
+            collected.append(value)
+            if written == True:
+                self.notify_cue_changed(runtime, cue)
+        if writing == True:
+            runtime.workspace.modified = True
+            return {"status": "ok", "data": "ok", "discrete": True}
+        return {"status": "ok", "data": collected if plural == True else collected[0], "discrete": False}
+
     def _cue_extras(self, runtime: Runtime, cues: list, parts: list, arguments: list, permissions: set,
                     plural: bool) -> dict:
         collected = []

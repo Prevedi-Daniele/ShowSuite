@@ -465,3 +465,85 @@ def test_playlist_via_osc():
     api.handle("/cue/20/playlist/next", [], client)
     api.handle("/cue/20/playlist/currentCueID", [], client)
     assert last_reply(client)[1]["data"] == second.unique_id
+
+
+def test_proprieta_extra_midi_e_patch():
+    from showsuite.cue.model import TYPE_MIDI
+    workspace, runtime, api, client, cues = make_api()
+    midi = workspace.new_cue(TYPE_MIDI)
+    workspace.patches["midi"] = [{"name": "Porta A"}]
+    number = midi.number if midi.number != "" else midi.unique_id
+    api.handle("/cue/%s/hours" % number, [2], client)
+    api.handle("/cue/%s/frames" % number, [7], client)
+    assert midi.params["timecode"][0] == 2
+    api.handle("/cue/%s/timecodeString" % number, [], client)
+    assert last_reply(client)[1]["data"] == "02:00:00:07"
+    api.handle("/cue/%s/midiPatchName" % number, [], client)
+    assert last_reply(client)[1]["data"] == "Porta A"
+    api.handle("/cue/%s/midiPatchID" % number, [], client)
+    assert len(last_reply(client)[1]["data"]) == 36
+
+
+def test_proprieta_extra_stage_e_stored():
+    from showsuite.cue.model import TYPE_VIDEO
+    workspace, runtime, api, client, cues = make_api()
+    workspace.patches["video_stage"] = [{"name": "Palco", "width": 1280, "height": 720, "regions": []}]
+    video = workspace.new_cue(TYPE_VIDEO)
+    number = video.number if video.number != "" else video.unique_id
+    api.handle("/cue/%s/stageName" % number, [], client)
+    assert last_reply(client)[1]["data"] == "Palco"
+    api.handle("/cue/%s/surfaceSize" % number, [], client)
+    assert last_reply(client)[1]["data"] == [1280, 720]
+    api.handle("/cue/%s/stageNumber" % number, [], client)
+    assert last_reply(client)[1]["data"] == 1
+    api.handle("/cue/%s/useSecondColor" % number, [True], client)
+    assert video.params["use_second_color"] == True
+    api.handle("/cue/%s/fillStyle" % number, [2], client)
+    assert video.params["fill_style"] == "stretch"
+    api.handle("/cue/%s/fillStyle" % number, [], client)
+    assert last_reply(client)[1]["data"] == 2
+
+
+def test_proprieta_extra_livelli_luci_e_errori():
+    from showsuite.cue.model import TYPE_AUDIO, TYPE_LIGHT
+    workspace, runtime, api, client, cues = make_api()
+    audio = workspace.new_cue(TYPE_AUDIO)
+    light = workspace.new_cue(TYPE_LIGHT)
+    audio_number = audio.number if audio.number != "" else audio.unique_id
+    light_number = light.number if light.number != "" else light.unique_id
+    api.handle("/cue/%s/doLevel/0/1" % audio_number, [True], client)
+    api.handle("/cue/%s/doLevel/0/1" % audio_number, [], client)
+    assert last_reply(client)[1]["data"] == True
+    api.handle("/cue/%s/gang/1/1" % audio_number, [3.0], client)
+    api.handle("/cue/%s/liveAverageLevel/1" % audio_number, [], client)
+    assert last_reply(client)[1]["data"] == -200.0
+    api.handle("/cue/%s/setLight" % light_number, ["Spot 1 = 50"], client)
+    api.handle("/cue/%s/replaceLightCommand" % light_number, ["Spot 1 = 50", "Spot 1 = 70"], client)
+    assert "Spot 1 = 70" in light.params["commands"]
+    api.handle("/cue/%s/removeLightCommandsMatching" % light_number, ["Spot 1"], client)
+    assert light.params["commands"] == []
+    api.handle("/cue/%s/hours" % audio_number, [], client)
+    assert last_reply(client)[1]["status"] == "error"
+    api.handle("/cue/%s/doLevel" % audio_number, [], client)
+    assert last_reply(client)[1]["status"] == "error"
+
+
+def test_proprieta_extra_slice_expand_parametri():
+    from showsuite.cue.model import TYPE_AUDIO, TYPE_FADE
+    workspace, runtime, api, client, cues = make_api()
+    audio = workspace.new_cue(TYPE_AUDIO)
+    audio.params["slices"] = [{"time": 1.0, "play_count": "inf"}]
+    fade = workspace.new_cue(TYPE_FADE)
+    audio_number = audio.number if audio.number != "" else audio.unique_id
+    fade_number = fade.number if fade.number != "" else fade.unique_id
+    api.handle("/cue/%s/lastSliceInfiniteLoop" % audio_number, [], client)
+    assert last_reply(client)[1]["data"] == True
+    api.handle("/cue/%s/expand" % audio_number, [False], client)
+    api.handle("/cue/%s/collapse" % audio_number, [], client)
+    assert last_reply(client)[1]["data"] == True
+    api.handle("/cue/%s/parameterValue/volume" % fade_number, [0.5], client)
+    api.handle("/cue/%s/parameterValues" % fade_number, [], client)
+    assert last_reply(client)[1]["data"] == {"volume": 0.5}
+    api.handle("/cue/%s/mute" % audio_number, [True], client)
+    api.handle("/cue/%s/mute" % audio_number, [], client)
+    assert last_reply(client)[1]["data"] == True
