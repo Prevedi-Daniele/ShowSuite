@@ -459,3 +459,12 @@ def test_devamp_broken_se_target_non_audio_video():
     audio = workspace.new_cue(TYPE_AUDIO)
     devamp.target_id = audio.unique_id
     assert "Audio o Video" not in runtime.broken_reason(devamp)
+
+
+def test_numeri_comandi_msc_secondo_la_specifica():
+    from showsuite.cue.protocols import MSC_COMMANDS
+    assert MSC_COMMANDS["STANDBY_PLUS"] == 0x11 and MSC_COMMANDS["SEQUENCE_MINUS"] == 0x14
+    assert MSC_COMMANDS["GO_JAM_CLOCK"] == 0x10 and MSC_COMMANDS["CLOSE_CUE_PATH"] == 0x1E
+    assert len(set(MSC_COMMANDS.values())) == len(MSC_COMMANDS)
+    # un OPEN_CUE_LIST porta il numero di cue come GO
+    assert msc_message(1, MSC_COMMANDS["OPEN_CUE_LIST"], 0, q_number="1")[6:8] == b"1\xF7"

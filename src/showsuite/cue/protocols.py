@@ -13,11 +13,12 @@ TIMECODE_FORMATS = {0: (24, 24.0, False), 1: (25, 25.0, False), 2: (30, 30000 / 
                     10: (50, 50.0, False), 11: (24, 24000 / 1001, False)}
 MTC_RATE_CODES = {24: 0, 25: 1, 30: 3}
 
+# numeri dei comandi MSC (MIDI Show Control 1.0, in decimale: 0x10 = 16 ... 0x1E = 30)
 MSC_COMMANDS = {"GO": 1, "STOP": 2, "RESUME": 3, "TIMED_GO": 4, "LOAD": 5, "SET": 6, "FIRE": 7, "ALL_OFF": 8,
-                "RESTORE": 9, "RESET": 10, "GO_OFF": 11, "STANDBY_PLUS": 13, "STANDBY_MINUS": 14,
-                "SEQUENCE_PLUS": 15, "SEQUENCE_MINUS": 16, "START_CLOCK": 17, "STOP_CLOCK": 18, "ZERO_CLOCK": 19,
-                "SET_CLOCK": 20, "MTC_CHASE_ON": 21, "MTC_CHASE_OFF": 22, "OPEN_CUE_LIST": 23,
-                "CLOSE_CUE_LIST": 24, "OPEN_CUE_PATH": 25, "CLOSE_CUE_PATH": 26}
+                "RESTORE": 9, "RESET": 10, "GO_OFF": 11, "GO_JAM_CLOCK": 16, "STANDBY_PLUS": 17, "STANDBY_MINUS": 18,
+                "SEQUENCE_PLUS": 19, "SEQUENCE_MINUS": 20, "START_CLOCK": 21, "STOP_CLOCK": 22, "ZERO_CLOCK": 23,
+                "SET_CLOCK": 24, "MTC_CHASE_ON": 25, "MTC_CHASE_OFF": 26, "OPEN_CUE_LIST": 27,
+                "CLOSE_CUE_LIST": 28, "OPEN_CUE_PATH": 29, "CLOSE_CUE_PATH": 30}
 MSC_COMMANDS_BY_NUMBER = {value: key for key, value in MSC_COMMANDS.items()}
 MSC_LIGHTING = 0x01
 MSC_SOUND = 0x10
@@ -118,7 +119,7 @@ def msc_message(command_format: int, command: int, device_id: int = 0, q_number:
                      (control_value >> 7) & 0x7F])
         if timecode is not None:
             body.extend(mtc_full_time_bytes(timecode, timecode_format))
-    elif command in (1, 2, 3, 4, 5, 7, 9, 10, 11, 23, 24, 25, 26):
+    elif command in (1, 2, 3, 4, 5, 7, 9, 10, 11, 27, 28, 29, 30):
         if q_number != "":
             body.extend(q_number.encode("ascii"))
             if q_list != "":

@@ -260,3 +260,50 @@ Capitolo 3.4 (Launcher): non esiste (nessuna finestra iniziale con recenti/templ
   **Dati scritti a memoria, non verificati su dispositivi reali**: porte e comandi vanno controllati sui manuali. QLab ne descrive circa 70, qui ce ne sono 8. Non c'e' ancora il precompilato di host/porta nel dialogo delle patch (`device_defaults` esiste ma non e' collegato).
 - **Fix**: race nel collab (il collaboratore veniva iscritto dopo lo snapshot e poteva perdere una modifica).
 - **Ancora assenti**: ~8 proprieta' OSC dei cue (audioMapTargetID, audioTrackFormats, byteCombo, canHaveAudioMapTargets, currentCueTarget*, audioInputPatchNumber, videoInputPatchNumber) e alcuni eventi/comandi di workspace.
+
+## SELF-AUDIT COMPLETO (2026-12-10): cosa manca davvero
+Metodo: tre revisioni indipendenti in sola lettura, lette righe del manuale e confrontate col codice (con prove eseguite dove indicato):
+cap. 1, 2.1, 2.3-2.6 e 4 (letti per intero); cap. 5 e 6 (letti per intero, dei nomi effetti solo i nomi); cap. 7, 9.2, 9.5, 9.6 (7.6 letto solo a campione).
+NON riletti in questo giro (gia' verificati prima): 2.2, 2.7-2.10, 3.x, 8.x, 10. Esclusi per scelta: script/AppleScript (9.3, 9.4). Le voci FATTE sono ~110 su ~280 controllate; molte poggiano su lettura del codice e test, non su hardware.
+Questo documento sopra ha sovrastimato: la finestra principale e l'Inspector sono molto piu' incompleti di quanto scritto ("UI base" non basta).
+
+### Corretti subito (2026-12-10)
+- **Durata del file mai letta**: un Audio/Video/MIDI File cue con un file reale risultava di durata `None` e non partiva; i test passavano solo perche' iniettavano `media_duration`. Ora la durata si legge dal file (`cue/media.py`: soundfile, OpenCV, mido; con cache), la durata manuale ha la precedenza. Provato con un WAV vero. Restano non letti da file: canali e frequenza nella scheda Livelli.
+- **Numeri dei comandi MSC sbagliati** (STANDBY+ era 13 invece di 17 ecc., GO/JAM_CLOCK mancava): ora secondo la specifica MSC (1-11 e 16-30). Prima messaggi MSC inviati/ricevuti con questi comandi non sarebbero stati compatibili con dispositivi reali.
+
+### Priorita' ALTA (usabilita' reale da interfaccia)
+1. **Nessun selettore del file target ne' drag&drop** (si digita il percorso come testo). Sia nella lista sia nell'Inspector.
+2. **Formati**: `soundfile` non legge mp4/m4a/aac/mov: niente AAC/M4A come Audio cue e niente audio dentro ai file video (il Video cue e' muto). Serve ffmpeg/PyAV.
+3. **Uscita video a schermo intero su un monitor/proiettore non esiste** (solo finestra Monitor, PNG, NDI). Nessun `QScreen`/`showFullScreen`.
+4. **Ingresso microfono reale non collegato**: `open_input_stream` esiste ma nessuno lo chiama (Mic cue funziona solo nei test con `feed_input`). Idem un solo stream audio per tutte le patch: il campo `device` di una patch non apre un altro dispositivo.
+5. **Inspector incompleto**: le schede audio compaiono solo per i cue Audio; Mic, Video e Camera hanno solo Geometry/Effetti video e il pannello JSON generico. Manca una scheda I/O (patch, formato, clock, audio track). Nessuna modifica batch con piu' cue selezionati.
+6. **Forma d'onda assente**: start/end/slice/envelope sono tabelle numeriche, niente waveform, niente import dei marker dai WAV.
+7. **Lista senza modifica in linea** (il doppio clic avvia il cue), **nessun taglia/copia/incolla di cue interi**, **Salva/Apri/Annulla senza scorciatoia**, **la chiusura non chiede di salvare** (si perde il lavoro). Manca il masthead con pulsante GO grande e display Standby, il titolo finestra con indicatore di modifiche, menu contestuale, riordino/creazione/eliminazione delle liste da UI.
+8. **Avvisi (Warnings)**: i cue flaggati non compaiono, nessun "Hide", nessun pulsante azione; molte cause di cue rotto mancano (Mic senza patch d'ingresso, effetto o font mancante, stage non assegnato, codec non compatibile).
+9. **Light cue: il linguaggio comandi di QLab non esiste.** Il bridge usa un dialetto proprio ("Fixture.Canale 100"): `10=53`, `1 - 3 = 50`, `10, 12 = 75`, `pass`, `home`, gruppi e `cue A` non vengono accettati (parser provato). Nessun editor Levels nel Cue, nessun Record/Update (si scrive tutto a mano), nessun avviso di comando non valido. Il Fade cue con `targets_light` chiama un metodo inesistente (`fade_light`), errore latente.
+10. **Preferenze applicative assenti** (azione all'avvio, log CSV dei media riprodotti per la SIAE, blocco sospensione in Show mode, buffer audio, intervallo autosave globale, filtro OSC duplicati).
+
+### Priorita' MEDIA
+- **Output Patch Editor audio**: nessun routing uscite-cue → uscite-device, nessun elenco dispositivi, nessun effetto sulle uscite; i livelli matrice `i/0` e `0/j` (ingresso/uscita) sono salvati ma ignorati dal mixer.
+- **Fade**: nessun target Patch o Map, nessun fade di oggetti audio; l'interfaccia del Fade non ha Audio Domain, Audio FX, Video FX, Translation/Scale/3D.
+- **Slice**: bug UI, digitare play count 0 lo trasforma in "infinito" (il motore tratta 0 come salto): non si puo' creare una slice saltata.
+- **Envelope**: `curve` e `lock_to_cue` salvati ma ignorati (sempre lineare in dB).
+- **Route video**: dimensione, rotazione 90°, retroproiezione, scaling Center/Fit/Stretch/Fill sono memorizzati (anche via OSC) ma non applicati al rendering. Stage editor: auto edge blend, guide, griglia, export PNG, collegamento dei punti fra regioni mancano.
+- **Text cue**: editor ricco, stili per intervallo, font con avviso se manca, giustificato; ora un solo dizionario JSON e font OpenCV semplice.
+- **Audio Map Editor**: dimensioni mappa, immagine di sfondo, Test Object, undo, editor dei passthrough dei filtri; Objects: nessuna matrice canali×oggetti ne' canvas.
+- **Skip if disarmed**, **Second Color**, **Collate effects of previous light cues**: salvati via OSC ma senza effetto.
+- **Trigger**: nessuna validazione, niente casella di attivazione ne' pulsante Capture nell'Inspector.
+- **Timecode Status**: manca la sezione Outgoing, il monitor grande e i dischi freewheel.
+- **Salvataggio**: niente cartella progetto con sottocartelle audio/video/midi ne' dialogo Salva con le 3 opzioni (la copia dei media c'e' ma solo al salvataggio).
+- **OSC**: una query con riscalatura (`#/cue/10/liveAverageLevel/1 0 100#`) esegue una scrittura invece di riscalare; `/move/<id> indice gruppo` e `/armed/F` non funzionano come nel manuale; `liveAverageLevel` restituisce sempre -200 dB.
+- **Dashboard Light**: un solo slider Intensita' per fixture (non tutti i parametri), nessun Over Time, parking, subcontroller, Audition, Revert.
+- **Auto-patch/unpatch luci**, definizioni con valore Home/default e parametri virtuali (RGB/CMY/HSI/pan-tilt) nella sezione Light.
+
+### Priorita' BASSA / decorative
+Effetti video mancanti per nome: Shape, TorusLensDistortion, TriangleKaleidoscope (e Window senza `inputRectangle`); 20 colori cue invece di 5; 24 modi di fusione (ne sono implementati 4: normal/add/multiply/screen); icone di stato nella lista (loaded, tail-out, warning); Inspector secondari; toolbox riordinabile; note formattate; footer con contatori; indicatori sulle schede; tasti Time&Loops e canvas 2D; formati MSC (~45 tipi: ricevuti solo 0x01, 0x10, 0x30, 0x7F); messaggi hex via UDP e piu' destinazioni per patch di rete; meter audio; audio NDI nei Camera cue; Camera con Mic incorporato; "Network Port In Use" con Retry; scheda Art-Net e Info in Workspace Status; libreria fixture di centinaia di profili (solo generic_dimmer/generic_rgb + import OFL); nomi dei canali d'ingresso.
+
+### Non applicabile (non va fatto)
+Core Audio/Audio Units (sostituiti da sounddevice/VST3), Syphon, Blackmagic, permessi macOS, Cestino, App Nap, QLab Remote iOS, licenze, QCart/QLab 4 import.
+
+### Non letto o non verificato in questo giro
+Intervalli numerici dei parametri degli effetti video, elenco fixture 7.6, parti di 1.2/1.3/1.4/1.6, editor curve per il Light cue, comportamento reale su hardware di tutto quanto sopra.

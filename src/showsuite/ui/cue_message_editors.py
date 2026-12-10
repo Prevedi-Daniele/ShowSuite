@@ -8,15 +8,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from ..cue.curves import CURVE_TYPES, default_curve, evaluate
 from ..cue.model import Cue
+from ..cue.protocols import MSC_COMMANDS
 from ..cue.netdevices import command_message, device_commands, device_names
 
 MINUS_INFINITY = -200.0
 MIDI_STATUS_NAMES = ["Note Off", "Note On", "Key Pressure", "Control Change", "Program Change", "Channel Pressure",
                      "Pitch Bend"]
-MSC_COMMAND_NAMES = ["GO", "STOP", "RESUME", "TIMED_GO", "LOAD", "SET", "FIRE", "ALL_OFF", "RESTORE", "RESET",
-                     "GO_OFF", "GO/JAM_CLOCK", "STANDBY_+", "STANDBY_-", "SEQUENCE_+", "SEQUENCE_-", "START_CLOCK",
-                     "STOP_CLOCK", "ZERO_CLOCK", "SET_CLOCK", "MTC_CHASE_ON", "MTC_CHASE_OFF", "OPEN_CUE_LIST",
-                     "CLOSE_CUE_LIST", "OPEN_CUE_PATH", "CLOSE_CUE_PATH"]
+MSC_COMMAND_NAMES = [name.replace("_PLUS", "_+").replace("_MINUS", "_-").replace("GO_JAM_CLOCK", "GO/JAM_CLOCK")
+                     for name in MSC_COMMANDS]
 
 
 class BoundEditor(QWidget):
@@ -371,7 +370,7 @@ class MidiEditor(BoundEditor):
         self.end_value.editingFinished.connect(self._change_end_value)
         self.command_format = self.bind(self.spin(1, 127), "command_format", "int")
         self.command = self.bind(QComboBox(), "command", "data")
-        for number, name in enumerate(MSC_COMMAND_NAMES, 1):
+        for name, number in zip(MSC_COMMAND_NAMES, MSC_COMMANDS.values()):
             self.command.addItem(name, number)
         self.device_id = self.bind(self.spin(0, 127), "device_id", "int")
         self.q_number = self.bind(QLineEdit(), "q_number", "text")

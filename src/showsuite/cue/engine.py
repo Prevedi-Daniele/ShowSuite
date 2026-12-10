@@ -23,6 +23,7 @@ from .model import (CONTINUE_AUTO_CONTINUE, CONTINUE_AUTO_FOLLOW, CONTINUE_NONE,
                     TYPE_MIC, TYPE_MIDI, TYPE_MIDI_FILE, TYPE_NETWORK, TYPE_PAUSE, TYPE_RESET, TYPE_SCRIPT,
                     TYPE_START, TYPE_STOP, TYPE_TARGET, TYPE_TEXT, TYPE_TIMECODE, TYPE_VIDEO, TYPE_WAIT, Cue,
                     Workspace)
+from .media import probe_media
 from .playback import INFINITE, PlaybackPlan
 from .timeutil import MINUS_INFINITY, db_to_linear, linear_to_db
 
@@ -209,6 +210,7 @@ class Runtime:
         self.clock = clock if clock is not None else SystemClock()
         self.check_files = check_files
         self.random = random_source if random_source is not None else random.Random()
+        self.media_cache: dict = {}
         self.handlers: dict[str, ActionHandler] = {}
         self.states: dict[str, CueState] = {}
         self.playheads: dict[str, str] = {}
@@ -278,8 +280,28 @@ class Runtime:
         return self.gains.get(cue.unique_id, 1.0)
 
     # ------------------------------------------------------------------ durate e controlli di validità
+    def media_info(self, cue: Cue) -> dict | None:
+        """Proprieta' lette dal file target (con cache per percorso e data di modifica)."""
+        path = cue.params.get("file_target", "")
+        try:
+            stamp = os.path.getmtime(path) if path != "" else 0.0
+        except OSError:
+            return None
+        key = (path, stamp, cue.cue_type)
+        if key not in self.media_cache:
+            self.media_cache[key] = probe_media(path, cue.cue_type)
+        return self.media_cache[key]
+
     def media_duration(self, cue: Cue) -> float | None:
-        return cue.params.get("media_duration", None)
+        """Durata impostata a mano (media_duration) oppure, in mancanza, quella letta dal file."""
+        manual = cue.params.get("media_duration", None)
+        if manual is not None:
+            return manual
+        if cue.cue_type in (TYPE_AUDIO, TYPE_VIDEO, TYPE_MIDI_FILE):
+            info = self.media_info(cue)
+            if info is not None:
+                return info["duration"]
+        return None
 
     def make_plan(self, cue: Cue) -> PlaybackPlan:
         return PlaybackPlan(cue.params, self.media_duration(cue))
