@@ -104,7 +104,8 @@ class Services:
         compositor = None
         try:
             from .audio import AudioMixer
-            mixer = AudioMixer(self.runtime)
+            from .preferences import load_preferences
+            mixer = AudioMixer(self.runtime, block_size=int(load_preferences()["audio_block_size"]))
         except ImportError as error:
             self.errors.append("audio non disponibile: " + str(error))
         try:
@@ -139,7 +140,13 @@ class Services:
         ports = self.osc_ports()
         if ports is not None:
             from .osc import OscServer
-            self.osc_server = OscServer(self.api.handle, port=ports[0], reply_port=ports[1], plain_port=ports[2])
+            from .preferences import DuplicateFilter, load_preferences
+            duplicate_filter = DuplicateFilter(float(load_preferences()["osc_duplicate_seconds"]))
+
+            def filtered_handle(address, arguments, client):
+                if duplicate_filter.accept(address, arguments) == True:
+                    self.api.handle(address, arguments, client)
+            self.osc_server = OscServer(filtered_handle, port=ports[0], reply_port=ports[1], plain_port=ports[2])
             try:
                 self.osc_server.start()
             except OSError as error:
@@ -191,11 +198,31 @@ class Services:
                 self.mixer.open_stream(self.audio_device)
             except Exception as error:
                 self.errors.append("uscita audio non aperta: " + str(error))
+        self._open_audio_input()
         if self.midi_input_port is not None:
             try:
                 self.midi_listener = MidiInputListener(self.midi_input_port, self.triggers.midi_in)
             except Exception as error:
                 self.errors.append("ingresso MIDI non aperto: " + str(error))
+
+    def _open_audio_input(self) -> bool:
+        """Apre l'ingresso audio della prima patch d'ingresso se c'e' almeno un Mic cue (non provato su hardware)."""
+        if self.use_audio_device == False or self.mixer is None:
+            return False
+        workspace = self.runtime.workspace
+        patches = workspace.patches.get("audio_input", [])
+        if len(patches) == 0 or any(cue.cue_type == "mic" for cue in workspace.all_cues()) == False:
+            return False
+        patch = patches[0]
+        first_channel = max(1, int(patch.get("first_channel", 1)))
+        channels = first_channel - 1 + max(1, int(patch.get("channels", 1)))
+        self.mixer.input_channel_offset = first_channel - 1
+        try:
+            self.mixer.open_input_stream(patch.get("device", "") or None, channels)
+        except Exception as error:
+            self.errors.append("ingresso audio non aperto: " + str(error))
+            return False
+        return True
 
     def osc_ports(self) -> tuple[int, int, int] | None:
         """Porte (principale, risposte, testo semplice) o None se il server OSC non va avviato.

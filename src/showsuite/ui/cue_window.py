@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from PySide6.QtCore import QEvent, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView,
@@ -18,7 +18,9 @@ from ..cue.model import (CONTINUE_AUTO_CONTINUE, CONTINUE_AUTO_FOLLOW, CONTINUE_
                          DuplicateNumberError, GROUP_TIMELINE, InvalidNumberError, TYPE_CART, TYPE_GROUP, Cue, Workspace)
 from ..cue.playback import INFINITE
 from ..cue.services import Services
+from ..cue.media import probe_media
 from ..cue.timeutil import format_time, parse_time
+from .cue_files import CueTree, FileTargetBar, cue_type_for_path, expand_paths
 
 CONTINUE_LABELS = ["—", "Auto-continue", "Auto-follow"]
 CONTINUE_SYMBOLS = ["", "↧", "⤓"]
@@ -121,6 +123,11 @@ class Inspector(QWidget):
         self.title.setStyleSheet("font-weight: bold;")
         layout.addWidget(self.title)
         layout.addWidget(self.tabs)
+        from .cue_batch import BatchPanel
+        self.batch_panel = BatchPanel()
+        self.batch_panel.changed.connect(self._touch)
+        self.batch_panel.setVisible(False)
+        layout.addWidget(self.batch_panel)
         self._build_basics()
         self._build_triggers()
         self.params_editor = ParamEditor()
@@ -128,9 +135,16 @@ class Inspector(QWidget):
         self.tabs.addTab(self.params_editor, "Parametri")
         from .cue_audio_effects import AudioEffectsEditor
         from .cue_editors import EnvelopeEditor, LevelsEditor, ObjectsEditor, SliceEditor, VideoEffectsEditor, VideoGeometryEditor
+        from .cue_io_editor import IoEditor
         self.media_editors = {"Livelli": LevelsEditor(workspace), "Slice": SliceEditor(),
                               "Envelope": EnvelopeEditor(), "Oggetti": ObjectsEditor(workspace),
                               "Effetti audio": AudioEffectsEditor()}
+        self.io_editor = IoEditor(lambda: self.workspace)
+        self.io_editor.changed.connect(self._touch)
+        # schede audio per tipo di cue (nell'ordine mostrato): Mic e Video hanno audio, Camera solo ingresso/geometria
+        self.audio_tabs = {"audio": ["Livelli", "Slice", "Envelope", "Oggetti", "Effetti audio"],
+                           "video": ["Livelli", "Slice", "Envelope", "Effetti audio"],
+                           "mic": ["Livelli", "Effetti audio"], "camera": []}
         from .cue_message_editors import FadeEditor, MidiEditor, NetworkEditor
         self.type_editors = {"network": {"Network": NetworkEditor()}, "midi": {"MIDI": MidiEditor()},
                              "fade": {"Fade": FadeEditor()},
@@ -200,10 +214,13 @@ class Inspector(QWidget):
         self.group_mode = QComboBox()
         self.group_mode.addItems(GROUP_MODE_LABELS)
         self.group_mode.currentIndexChanged.connect(self._set_group_mode)
+        self.file_bar = FileTargetBar()
+        self.file_bar.chosen.connect(self._set_file)
         form.addRow("Numero", self.number)
         form.addRow("", self.number_error)
         form.addRow("Nome", self.name)
         form.addRow("Modo Group", self.group_mode)
+        form.addRow("File", self.file_bar)
         form.addRow("Target", self.target)
         form.addRow("Pre-wait", self.pre_wait)
         form.addRow("Durata", self.duration)
@@ -262,7 +279,17 @@ class Inspector(QWidget):
         self.tabs.addTab(self._top_aligned(page), "Triggers")
 
     # --- caricamento ---
+    def load_many(self, cues: list) -> None:
+        """Piu' cue selezionati: mostra il pannello di modifica multipla al posto delle schede."""
+        self.cue = None
+        self.title.setText("%d cue selezionati" % len(cues))
+        self.tabs.setVisible(False)
+        self.batch_panel.setVisible(True)
+        self.batch_panel.load(cues)
+
     def load(self, cue: Cue | None) -> None:
+        self.tabs.setVisible(True)
+        self.batch_panel.setVisible(False)
         self._loading = True
         self.cue = cue
         if cue is None:
@@ -281,6 +308,7 @@ class Inspector(QWidget):
         target = self.workspace.find_target(cue)
         self.target.setText(cue.target_number if cue.target_number != "" else (target.number if target else ""))
         self.target.setEnabled(cue.has_cue_target())
+        self.file_bar.load(cue, probe_media(cue.params.get("file_target", ""), cue.cue_type) if cue.has_file_target() else None)
         self.pre_wait.setText(format_time(cue.pre_wait))
         self.duration.setText(format_time(cue.duration))
         self.duration.setEnabled(cue.allows_editing_duration())
@@ -317,8 +345,11 @@ class Inspector(QWidget):
     def _show_media_editors(self, cue: Cue) -> None:
         while self.tabs.count() > 3:
             self.tabs.removeTab(3)
-        if cue.cue_type == "audio":
-            for title, editor in self.media_editors.items():
+        if cue.cue_type in self.audio_tabs:
+            self.io_editor.load(cue)
+            self.tabs.addTab(self._top_aligned(self.io_editor), "I/O")
+            for title in self.audio_tabs[cue.cue_type]:
+                editor = self.media_editors[title]
                 editor.load(cue)
                 self.tabs.addTab(editor, title)
         if cue.cue_type == "group" and cue.group_mode() == GROUP_TIMELINE:
@@ -327,6 +358,16 @@ class Inspector(QWidget):
         for title, editor in self.type_editors.get(cue.cue_type, {}).items():
             editor.load(cue)
             self.tabs.addTab(self._top_aligned(editor) if title not in ("Fade", "Effetti video") else editor, title)
+
+    def _set_file(self, path: str) -> None:
+        """Imposta il file target scelto con il selettore (la durata si rilegge dal file)."""
+        if self.cue is None or self._loading == True:
+            return
+        self.workspace.push_undo()
+        self.cue.params["file_target"] = path
+        self.cue.params["media_duration"] = None
+        self._touch()
+        self.load(self.cue)
 
     # --- scrittura ---
     def _touch(self) -> None:
@@ -904,7 +945,11 @@ class CueWindow(QMainWindow):
         self._building = False
         self.list_tabs = QTabBar()
         self.list_tabs.currentChanged.connect(self._list_tab_changed)
-        self.tree = QTreeWidget()
+        self.list_tabs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.list_tabs.customContextMenuRequested.connect(self._tab_menu)
+        self.tree = CueTree()
+        self.tree.setAcceptDrops(True)
+        self.tree.files_dropped.connect(self._files_dropped)
         self._collapsed_ids: set = set()
         self.tree.itemCollapsed.connect(lambda item: self._remember_collapse(item, True))
         self.tree.itemExpanded.connect(lambda item: self._remember_collapse(item, False))
@@ -918,7 +963,14 @@ class CueWindow(QMainWindow):
         self.tree.setDragDropMode(QAbstractItemView.InternalMove)
         self.tree.setAlternatingRowColors(True)
         self.tree.itemSelectionChanged.connect(self._selection_changed)
-        self.tree.itemDoubleClicked.connect(lambda item, column: self.runtime.start_cue(self._cue_of(item)))
+        self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tree.itemDoubleClicked.connect(self._item_double_clicked)
+        self.tree.itemClicked.connect(self._item_clicked)
+        self.tree.itemChanged.connect(self._item_edited)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
+        self._editing_cue_id = ""
+        self.ask_save_on_close = False
         self.tree.model().rowsMoved.connect(self._rows_moved)
         self.cart_view = CartView(self.runtime)
         self.cart_view.cue_clicked.connect(lambda cue: self.runtime.start_cue(cue, origin="trigger"))
@@ -928,6 +980,24 @@ class CueWindow(QMainWindow):
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
+        masthead = QWidget()
+        masthead_layout = QHBoxLayout(masthead)
+        masthead_layout.setContentsMargins(4, 4, 4, 0)
+        self.big_go_button = QPushButton("GO")
+        self.big_go_button.setMinimumSize(110, 48)
+        self.big_go_button.setStyleSheet("font-size: 22px; font-weight: bold; color: white; background: #1f7a3a; "
+                                         "border: 2px solid #2fa352; border-radius: 6px;")
+        self.big_go_button.clicked.connect(lambda: self.runtime.go(audition=self.workspace.settings.get("always_audition", False) == True))
+        self.standby_label = QLabel("—")
+        self.standby_label.setStyleSheet("font-size: 16px;")
+        standby_caption = QLabel("Standby")
+        standby_caption.setStyleSheet("color: #888;")
+        standby_box = QVBoxLayout()
+        standby_box.addWidget(standby_caption)
+        standby_box.addWidget(self.standby_label)
+        masthead_layout.addWidget(self.big_go_button)
+        masthead_layout.addLayout(standby_box, 1)
+        layout.addWidget(masthead)
         layout.addWidget(self.list_tabs)
         layout.addWidget(self.stack)
         self.status_label = QLabel("")
@@ -944,6 +1014,7 @@ class CueWindow(QMainWindow):
         self.tools_menu = ToolsMenu(self)
         from ..cue.housekeeping import AutoSaver
         self.autosaver = AutoSaver(self.workspace)
+        self.apply_preferences()
         self._held_keys: set = set()
         self.apply_display_size()
         self.timer = QTimer(self)
@@ -996,16 +1067,17 @@ class CueWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("File")
         file_menu.addAction("Nuovo", self.new_workspace, QKeySequence("Ctrl+N"))
         file_menu.addAction("Nuovo da template…", self.new_from_template, QKeySequence("Ctrl+Shift+N"))
-        file_menu.addAction("Apri…", self.open_workspace)
+        file_menu.addAction("Apri…", self.open_workspace, QKeySequence("Ctrl+O"))
         self.recent_menu = file_menu.addMenu("Apri recente")
         self.recent_menu.aboutToShow.connect(self.fill_recent_menu)
         file_menu.addAction("Salva come template…", self.save_as_template)
         file_menu.addAction("Gestisci template…", self.manage_templates)
         file_menu.addAction("Connetti a workspace…", self.connect_to_workspace, QKeySequence("Shift+Ctrl+K"))
         file_menu.addAction("Launcher", self.show_launcher)
-        file_menu.addAction("Salva", self.save_workspace)
-        file_menu.addAction("Salva con nome…", lambda: self.save_workspace(ask=True))
-        file_menu.addAction("Impostazioni workspace…", self.open_settings)
+        file_menu.addAction("Salva", self.save_workspace, QKeySequence("Ctrl+S"))
+        file_menu.addAction("Salva con nome…", lambda: self.save_workspace(ask=True), QKeySequence("Shift+Ctrl+S"))
+        file_menu.addAction("Impostazioni workspace…", self.open_settings, QKeySequence("Ctrl+,"))
+        file_menu.addAction("Preferenze…", self.open_preferences)
         file_menu.addAction("Patch…", self.open_patches)
         file_menu.addAction("Audio Map Editor…", self.open_audio_map_editor)
         file_menu.addAction("Video Stage Editor…", self.open_video_stage_editor)
@@ -1023,15 +1095,21 @@ class CueWindow(QMainWindow):
         edit_find = self.menuBar().addMenu("Cerca")
         edit_find.addAction("Find…", self.open_find, QKeySequence("Ctrl+F"))
         edit_menu = self.menuBar().addMenu("Modifica")
-        edit_menu.addAction("Annulla", self.undo)
-        edit_menu.addAction("Ripeti", self.redo)
-        edit_menu.addAction("Duplica", self.duplicate_selected)
+        edit_menu.addAction("Annulla", self.undo, QKeySequence("Ctrl+Z"))
+        edit_menu.addAction("Ripeti", self.redo, QKeySequence("Shift+Ctrl+Z"))
+        edit_menu.addAction("Taglia", self.cut_selected, QKeySequence("Ctrl+X"))
+        edit_menu.addAction("Copia", self.copy_selected, QKeySequence("Ctrl+C"))
+        edit_menu.addAction("Incolla", self.paste_cues, QKeySequence("Ctrl+V"))
+        edit_menu.addAction("Seleziona tutto", self.select_all_cues, QKeySequence("Ctrl+A"))
+        edit_menu.addAction("Duplica", self.duplicate_selected, QKeySequence("Ctrl+D"))
         edit_menu.addAction("Rinumera selezionati…", self.renumber_selected)
         edit_menu.addAction("Copia proprietà", self.copy_properties, QKeySequence("Ctrl+Alt+C"))
         edit_menu.addAction("Incolla proprietà…", self.paste_properties, QKeySequence("Ctrl+Alt+V"))
         edit_menu.addAction("Usa come template per questo tipo", self.set_cue_template_from_selection)
         edit_menu.addAction("Rimuovi template di questo tipo", self.clear_cue_template_of_selection)
         edit_menu.addAction("Nuova lista", lambda: self.add_list(False))
+        edit_menu.addAction("Rinomina lista…", self.rename_active_list)
+        edit_menu.addAction("Elimina lista", self.delete_active_list)
         edit_menu.addAction("Nuovo cart", lambda: self.add_list(True))
 
     # --- elenco ---
@@ -1141,7 +1219,10 @@ class CueWindow(QMainWindow):
             return
         cues = self.selected_cues()
         self.runtime.set_selection(cues)
-        self.inspector.load(cues[0] if len(cues) == 1 else None)
+        if len(cues) > 1:
+            self.inspector.load_many(cues)
+        else:
+            self.inspector.load(cues[0] if len(cues) == 1 else None)
 
     # --- aggiornamento periodico ---
     def _tick(self) -> None:
@@ -1185,8 +1266,21 @@ class CueWindow(QMainWindow):
         font.setPointSize(sizes.get(self.workspace.settings.get("display_size", "medium"), 11))
         self.tree.setFont(font)
 
+    def confirm_save_on_close(self) -> bool:
+        """Se ci sono modifiche non salvate chiede Salva / Non salvare / Annulla. False = chiusura annullata."""
+        if self.ask_save_on_close == False or self.workspace.modified == False:
+            return True
+        answer = QMessageBox.question(self, "Modifiche non salvate", "Salvare le modifiche a \"%s\" prima di chiudere?" % self.workspace.name,
+                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if answer == QMessageBox.Cancel:
+            return False
+        if answer == QMessageBox.Save:
+            self.save_workspace()
+            return self.workspace.modified == False
+        return True
+
     def closeEvent(self, event) -> None:
-        if self.confirm_close_cue() == False:
+        if self.confirm_save_on_close() == False or self.confirm_close_cue() == False:
             event.ignore()
             return
         if hasattr(self, "timer") == True:
@@ -1274,6 +1368,13 @@ class CueWindow(QMainWindow):
         if self.workspace.settings.get("show_mode", False) == True:
             text = text + "   [SHOW MODE]"
         self.status_label.setText(text)
+        title = "%s — %s%s" % (self.workspace.name, self.workspace.active_list().display_name(),
+                               " •" if self.workspace.modified == True else "")
+        if self.windowTitle() != title:
+            self.setWindowTitle(title)
+        standby = playhead.standby_display(self.workspace) if playhead is not None else "—"
+        if self.standby_label.text() != standby:
+            self.standby_label.setText(standby)
 
     # --- operazioni sul documento ---
     def _mutate(self) -> None:
@@ -1350,8 +1451,17 @@ class CueWindow(QMainWindow):
         start, accepted = QInputDialog.getDouble(self, "Rinumera", "Primo numero:", 1.0, 0.0, 100000.0, 2)
         if accepted == False:
             return
+        increment, accepted = QInputDialog.getDouble(self, "Rinumera", "Incremento:", 1.0, 0.01, 100000.0, 2)
+        if accepted == False:
+            return
+        prefix, accepted = QInputDialog.getText(self, "Rinumera", "Prefisso (facoltativo):")
+        if accepted == False:
+            return
+        suffix, accepted = QInputDialog.getText(self, "Rinumera", "Suffisso (facoltativo):")
+        if accepted == False:
+            return
         self._mutate()
-        self.workspace.renumber(cues, start, 1.0)
+        self.workspace.renumber(cues, start, increment, prefix, suffix)
         self.refresh_tree()
 
     def add_list(self, cart: bool) -> None:
@@ -1388,6 +1498,235 @@ class CueWindow(QMainWindow):
         self.workspace.modified = True
         self.refresh_tree()
 
+    # --- appunti, modifica in linea, trascinamento file, menu contestuali ---
+    def _clipboard_payload(self, cues: list) -> None:
+        self._cue_clipboard = self.workspace.copy_cues_data(cues)
+        mime = QMimeData()
+        mime.setData("application/x-showsuite-cues", json.dumps(self._cue_clipboard).encode("utf-8"))
+        mime.setText("\n".join(cue.display_name(self.workspace) for cue in cues))
+        QApplication.clipboard().setMimeData(mime)
+
+    def copy_selected(self) -> None:
+        cues = self.selected_cues()
+        if len(cues) > 0:
+            self._clipboard_payload(cues)
+
+    def cut_selected(self) -> None:
+        if self.workspace.settings.get("show_mode", False) == True:
+            return
+        cues = self.selected_cues()
+        if len(cues) > 0:
+            self._clipboard_payload(cues)
+            self.delete_selected()
+
+    def paste_cues(self) -> None:
+        """Incolla i cue copiati dopo il cue selezionato (o dentro il Group selezionato)."""
+        if self.workspace.settings.get("show_mode", False) == True:
+            return
+        mime = QApplication.clipboard().mimeData()
+        data_list = []
+        if mime is not None and mime.hasFormat("application/x-showsuite-cues"):
+            try:
+                data_list = json.loads(bytes(mime.data("application/x-showsuite-cues")).decode("utf-8"))
+            except ValueError:
+                data_list = []
+        if len(data_list) == 0:
+            data_list = getattr(self, "_cue_clipboard", [])
+        if len(data_list) == 0:
+            return
+        container = self.workspace.active_list()
+        parent = container
+        index = None
+        selected = self.selected_cues()
+        if len(selected) > 0:
+            anchor = selected[-1]
+            if anchor.cue_type == TYPE_GROUP and container.cue_type != TYPE_CART:
+                parent = anchor
+            else:
+                parent = anchor.parent
+                index = parent.children.index(anchor) + 1
+        self._mutate()
+        created = self.workspace.paste_cues_data(data_list, parent, index)
+        self.runtime.ensure_playheads()
+        self.refresh_tree()
+        self.tree.clearSelection()
+        for cue in created:
+            item = self._items.get(cue.unique_id)
+            if item is not None:
+                item.setSelected(True)
+
+    def select_all_cues(self) -> None:
+        self.tree.selectAll()
+
+    def _item_clicked(self, item, column: int) -> None:
+        if column == 0:
+            cue = self._cue_of(item)
+            if cue is not None and cue.is_container() == False:
+                self.runtime.set_playhead(cue)
+
+    def _item_double_clicked(self, item, column: int) -> None:
+        cue = self._cue_of(item)
+        if cue is None or self.workspace.settings.get("show_mode", False) == True:
+            return
+        if column == 3 and cue.has_file_target() == True:
+            from .cue_files import choose_file
+            path = choose_file(self, cue)
+            if path != "":
+                self._mutate()
+                cue.params["file_target"] = path
+                cue.params["media_duration"] = None
+                self.workspace.modified = True
+                self.refresh_tree()
+                self.inspector.load(cue)
+            return
+        editable = {1: cue.number, 2: cue.name, 4: format_time(cue.pre_wait), 6: format_time(cue.post_wait)}
+        if cue.allows_editing_duration() == True:
+            editable[5] = format_time(cue.duration)
+        if column not in editable:
+            self.runtime.start_cue(cue)
+            return
+        self._building = True
+        self._editing_cue_id = cue.unique_id
+        item.setFlags(item.flags() | Qt.ItemIsEditable)
+        item.setText(column, editable[column])
+        self._building = False
+        self.tree.editItem(item, column)
+
+    def _item_edited(self, item, column: int) -> None:
+        if self._building == True or self._editing_cue_id == "":
+            return
+        cue = self._cue_of(item)
+        identifier = self._editing_cue_id
+        self._editing_cue_id = ""
+        if cue is None or cue.unique_id != identifier:
+            return
+        text = item.text(column).strip()
+        try:
+            if column == 1:
+                self._mutate()
+                self.workspace.set_number(cue, text)
+            elif column == 2:
+                self._mutate()
+                cue.name = text
+            elif column in (4, 5, 6):
+                value = parse_time(text)
+                self._mutate()
+                setattr(cue, {4: "pre_wait", 5: "duration", 6: "post_wait"}[column], value)
+        except (ValueError, DuplicateNumberError, InvalidNumberError) as problem:
+            QMessageBox.warning(self, "Modifica", str(problem))
+        self.workspace.modified = True
+        self.refresh_tree()
+        if cue is not None:
+            self.inspector.load(cue)
+
+    def _files_dropped(self, paths: list, item) -> None:
+        """File o cartelle trascinati: su un cue con file target ne cambiano il file, altrimenti creano un cue per file."""
+        if self.workspace.settings.get("show_mode", False) == True:
+            return
+        files = expand_paths(paths)
+        if len(files) == 0:
+            return
+        self._mutate()
+        container = self.workspace.active_list()
+        target_cue = self._cue_of(item) if item is not None else None
+        if target_cue is not None and target_cue.has_file_target() and len(files) == 1 \
+                and cue_type_for_path(files[0]) == target_cue.cue_type:
+            target_cue.params["file_target"] = files[0]
+            target_cue.params["media_duration"] = None
+            self.workspace.modified = True
+            self.refresh_tree()
+            self.inspector.load(target_cue)
+            return
+        parent = container
+        index = None
+        if target_cue is not None:
+            if target_cue.cue_type == TYPE_GROUP and container.cue_type != TYPE_CART:
+                parent = target_cue
+            else:
+                parent = target_cue.parent
+                index = parent.children.index(target_cue) + 1
+        created = []
+        for path in files:
+            cue = self.workspace.new_cue(cue_type_for_path(path), parent=parent, index=index)
+            cue.params["file_target"] = path
+            created.append(cue)
+            if index is not None:
+                index = index + 1
+        self.runtime.ensure_playheads()
+        self.refresh_tree()
+        self.tree.clearSelection()
+        for cue in created:
+            created_item = self._items.get(cue.unique_id)
+            if created_item is not None:
+                created_item.setSelected(True)
+
+    def _tree_menu(self, position) -> None:
+        menu = QMenu(self)
+        menu.addAction("Taglia", self.cut_selected)
+        menu.addAction("Copia", self.copy_selected)
+        menu.addAction("Incolla", self.paste_cues)
+        menu.addAction("Duplica", self.duplicate_selected)
+        menu.addAction("Elimina", self.delete_selected)
+        menu.addSeparator()
+        menu.addAction("Raggruppa", self.group_selected)
+        menu.addAction("Rinumera…", self.renumber_selected)
+        menu.addAction("Copia proprietà", self.copy_properties)
+        menu.addAction("Incolla proprietà…", self.paste_properties)
+        menu.exec(self.tree.viewport().mapToGlobal(position))
+
+    def _tab_menu(self, position) -> None:
+        index = self.list_tabs.tabAt(position)
+        if index < 0:
+            return
+        menu = QMenu(self)
+        menu.addAction("Rinomina lista…", self.rename_active_list)
+        menu.addAction("Elimina lista", self.delete_active_list)
+        menu.exec(self.list_tabs.mapToGlobal(position))
+
+    def rename_active_list(self) -> None:
+        container = self.workspace.active_list()
+        name, accepted = QInputDialog.getText(self, "Rinomina lista", "Nome:", text=container.name)
+        if accepted == True and name.strip() != "":
+            self._mutate()
+            self.workspace.rename_list(container, name.strip())
+            self.refresh_tabs()
+
+    def delete_active_list(self) -> None:
+        container = self.workspace.active_list()
+        if len(self.workspace.lists) <= 1:
+            QMessageBox.warning(self, "Elimina lista", "Deve esistere almeno una lista.")
+            return
+        if QMessageBox.question(self, "Elimina lista", "Eliminare \"%s\" e tutti i suoi cue?" % container.display_name()) != QMessageBox.Yes:
+            return
+        self._mutate()
+        for cue in list(container.walk()):
+            self.runtime.stop_cue(cue, hard=True)
+        self.workspace.delete_list(container)
+        self.runtime.ensure_playheads()
+        self.refresh_tabs()
+        self.refresh_tree()
+
+    def apply_preferences(self) -> None:
+        """Applica le preferenze dell'applicazione (autosave, registro media, sospensione)."""
+        from ..cue.preferences import MediaLogger, SleepInhibitor, load_preferences
+        values = load_preferences()
+        self.autosaver.override_seconds = float(values["autosave_seconds"])
+        if getattr(self, "media_logger", None) is not None:
+            self.media_logger.close()
+            self.media_logger = None
+        if values["media_log_path"] != "":
+            self.media_logger = MediaLogger(self.runtime, values["media_log_path"])
+        if getattr(self, "sleep_inhibitor", None) is None:
+            self.sleep_inhibitor = SleepInhibitor()
+        if values["prevent_sleep"] == True and self.workspace.settings.get("show_mode", False) == True:
+            self.sleep_inhibitor.enable()
+        else:
+            self.sleep_inhibitor.disable()
+
+    def open_preferences(self) -> None:
+        from .cue_preferences import PreferencesDialog
+        PreferencesDialog(self).exec()
+
     def undo(self) -> None:
         if self.workspace.undo() == True:
             self.runtime.reset_workspace(load=False)
@@ -1407,6 +1746,8 @@ class CueWindow(QMainWindow):
     def set_show_mode(self, enabled: bool) -> None:
         self.workspace.settings["show_mode"] = bool(enabled)
         self.inspector.setEnabled(enabled == False)
+        if hasattr(self, "autosaver") == True:
+            self.apply_preferences()
         self.tree.setDragDropMode(QAbstractItemView.NoDragDrop if enabled else QAbstractItemView.InternalMove)
         self.update_status()
 
@@ -1786,6 +2127,7 @@ class CueWindow(QMainWindow):
         self.inspector.load(None)
         from ..cue.housekeeping import AutoSaver
         self.autosaver = AutoSaver(workspace)
+        self.apply_preferences()
         self.apply_display_size()
         self.refresh_tabs()
         self.refresh_tree()
@@ -1818,6 +2160,15 @@ def main() -> int:
         if light_index + 1 < len(sys.argv):
             options["light_bridge"] = _local_light_bridge(sys.argv[light_index + 1])
     window = CueWindow(services_options=options)
+    window.ask_save_on_close = True
+    window.apply_preferences()
+    from ..cue.preferences import load_preferences
+    from ..cue.templates import list_recent
+    startup = load_preferences()["startup_action"]
+    if startup == "last" and len(list_recent()) > 0 and os.path.isfile(list_recent()[0]):
+        window.open_path(list_recent()[0])
+    elif startup == "launcher":
+        window.show_launcher()
     window.start_updates()
     window.run_open_cue()
     window.services.start_collaboration(ask=window.ask_collaborator)

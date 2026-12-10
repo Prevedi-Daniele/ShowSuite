@@ -229,6 +229,14 @@ class SliceEditor(QWidget):
         self.cue: Cue | None = None
         self._loading = False
         layout = QVBoxLayout(self)
+        from .cue_waveform import WaveformView
+        self.waveform = WaveformView()
+        self.waveform.start_changed.connect(lambda seconds: self.start.setValue(seconds))
+        self.waveform.end_changed.connect(lambda seconds: self.end.setValue(seconds))
+        self.waveform.slice_moved.connect(self._slice_dragged)
+        self.waveform.slice_added.connect(self._slice_added_on_waveform)
+        self.waveform.slice_removed.connect(self._slice_removed_on_waveform)
+        layout.addWidget(self.waveform)
         form = QFormLayout()
         self.start = QDoubleSpinBox()
         self.start.setRange(0.0, 100000.0)
@@ -250,7 +258,7 @@ class SliceEditor(QWidget):
         form.addRow(self.loop)
         layout.addLayout(form)
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Marker (s)", "Play count (0 = ∞)"])
+        self.table.setHorizontalHeaderLabels(["Marker (s)", "Play count (0 = salta, ∞ = infinito)"])
         self.table.itemChanged.connect(self._cell_changed)
         layout.addWidget(self.table)
         row = QHBoxLayout()
@@ -274,24 +282,58 @@ class SliceEditor(QWidget):
             self.loop.setChecked(bool(cue.params.get("infinite_loop", False)))
             for item in cue.params.get("slices", []):
                 self._append_row(float(item["time"]), item.get("play_count", 1))
+            from ..cue.media import compute_peaks
+            peaks = compute_peaks(cue.params.get("file_target", ""))
+            self.waveform.set_audio(peaks[0] if peaks is not None else None, peaks[1] if peaks is not None else 0.0)
         self._loading = False
+        self._refresh_waveform_markers()
+
+    def _refresh_waveform_markers(self) -> None:
+        times = []
+        for row in range(self.table.rowCount()):
+            try:
+                times.append(float(self.table.item(row, 0).text().replace(",", ".")))
+            except (ValueError, AttributeError):
+                pass
+        self.waveform.set_markers(self.start.value(), self.end.value(), times)
+
+    def _slice_dragged(self, index: int, seconds: float) -> None:
+        if 0 <= index < self.table.rowCount():
+            self.table.item(index, 0).setText("%.3f" % seconds)
+
+    def _slice_added_on_waveform(self, seconds: float) -> None:
+        if self.cue is None:
+            return
+        self._loading = True
+        self._append_row(seconds, 1)
+        self._loading = False
+        self._store()
+
+    def _slice_removed_on_waveform(self, index: int) -> None:
+        if 0 <= index < self.table.rowCount():
+            self.table.removeRow(index)
+            self._store()
 
     def _append_row(self, time_value: float, count) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
         infinite = count in ("inf", "infinite") or (isinstance(count, str) and count.isalpha())
         self.table.setItem(row, 0, QTableWidgetItem("%g" % time_value))
-        self.table.setItem(row, 1, QTableWidgetItem("0" if infinite else str(int(count))))
+        self.table.setItem(row, 1, QTableWidgetItem("∞" if infinite else str(int(count))))
 
     def collect(self) -> list:
         slices = []
         for row in range(self.table.rowCount()):
             try:
                 time_value = float(self.table.item(row, 0).text().replace(",", "."))
-                count = int(self.table.item(row, 1).text())
+                count_text = self.table.item(row, 1).text().strip()
+                if count_text == "∞" or (count_text != "" and count_text.isalpha()):
+                    count = "inf"
+                else:
+                    count = max(0, int(count_text))
             except (ValueError, AttributeError):
                 continue
-            slices.append({"time": max(0.0, time_value), "play_count": "inf" if count <= 0 else count})
+            slices.append({"time": max(0.0, time_value), "play_count": count})
         slices.sort(key=lambda item: item["time"])
         return slices
 
@@ -299,6 +341,7 @@ class SliceEditor(QWidget):
         if self._loading == False and self.cue is not None:
             self.cue.params["slices"] = self.collect()
             self.changed.emit()
+        self._refresh_waveform_markers()
 
     def add_slice(self) -> None:
         if self.cue is None:
@@ -321,6 +364,8 @@ class SliceEditor(QWidget):
         if self._loading == False and self.cue is not None:
             self.cue.params[key] = value
             self.changed.emit()
+        if key in ("start_time", "end_time"):
+            self._refresh_waveform_markers()
 
 
 class EnvelopeCurve(QWidget):

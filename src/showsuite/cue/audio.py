@@ -105,6 +105,8 @@ class AudioMixer(ActionHandler):
         self.input_stream = None
         self.ltc_source = None
         self.plugin_backend = None
+        self.input_channel_offset = 0
+        self.load_errors: dict = {}
         self.ltc_queues: dict = {}
         self.ltc_states: dict = {}
         self.input_buffer = np.zeros((0, 1), dtype=np.float32)
@@ -117,10 +119,15 @@ class AudioMixer(ActionHandler):
 
     # --- handler ---
     def _load(self, path: str):
+        """Dati e frequenza del file, oppure None se non si puo' leggere o non ha audio (il risultato e' in cache)."""
         if path not in self.cache:
-            import soundfile
-            data, rate = soundfile.read(path, dtype="float32", always_2d=True)
-            self.cache[path] = (data, rate)
+            from .decode import read_audio
+            try:
+                data, rate = read_audio(path)
+                self.cache[path] = (data, rate) if len(data) > 0 else None
+            except Exception as error:
+                self.load_errors[path] = str(error)
+                self.cache[path] = None
         return self.cache[path]
 
     def load(self, runtime: Runtime, cue: Cue, seconds) -> None:
@@ -140,7 +147,12 @@ class AudioMixer(ActionHandler):
             return
         if state.plan is None:
             return
-        data, rate = self._load(cue.params["file_target"])
+        loaded = self._load(cue.params["file_target"])
+        if loaded is None:
+            if cue.cue_type == TYPE_AUDIO:
+                runtime.emit("audio_unreadable", cue, {"reason": self.load_errors.get(cue.params["file_target"], "")})
+            return
+        data, rate = loaded
         voice = Voice(state, data, rate, state.plan, self.output_channels)
         self.voices[cue.unique_id] = voice
 
@@ -276,7 +288,7 @@ class AudioMixer(ActionHandler):
             voice.time = voice.time + frames / self.sample_rate
             first = max(1, int(self.runtime.get_param(cue, "first_input", 1)))
             count = max(1, int(self.runtime.get_param(cue, "channels", 1)))
-            samples = self.take_input(frames, first - 1, count)
+            samples = self.take_input(frames, first - 1 + self.input_channel_offset, count)
         else:
             positions, valid = voice.plan.media_positions(times)
             if not valid.any() and voice.time > 0:

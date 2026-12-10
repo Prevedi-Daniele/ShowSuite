@@ -684,6 +684,42 @@ class Workspace:
         self.modified = True
         return copy_cue
 
+    def copy_cues_data(self, cues: list) -> list:
+        """Serializza i cue (per gli appunti); i figli di un Group selezionato non sono copiati due volte."""
+        chosen = []
+        for cue in cues:
+            if any(other is not cue and cue in list(other.walk()) for other in cues) == False:
+                chosen.append(cue.to_dict())
+        return chosen
+
+    def paste_cues_data(self, data_list: list, parent: Cue | None = None, index: int | None = None) -> list:
+        """Incolla cue serializzati con nuovi ID e senza numero (evita duplicati). Ritorna i cue creati."""
+        if parent is None:
+            parent = self.active_list()
+        if parent.is_group_like() == False:
+            raise ValueError("il genitore deve essere un Group, una lista o un Cart")
+        created = []
+        position = len(parent.children) if index is None else index
+        for data in data_list:
+            if parent.cue_type == TYPE_CART and data.get("type") == TYPE_GROUP:
+                continue
+            cue = _clone_with_new_ids(data)
+            for node in cue.walk():
+                node.number = ""
+            cue.parent = parent
+            parent.children.insert(position, cue)
+            if parent.cue_type == TYPE_CART:
+                cue.cart_row, cue.cart_column = self.first_free_cart_cell(parent)
+            position = position + 1
+            created.append(cue)
+        if len(created) > 0:
+            self.modified = True
+        return created
+
+    def rename_list(self, container: Cue, name: str) -> None:
+        container.name = name
+        self.modified = True
+
     # --- undo (snapshot) ---
     def push_undo(self) -> None:
         self._undo_stack.append(json.dumps(self.to_dict()))

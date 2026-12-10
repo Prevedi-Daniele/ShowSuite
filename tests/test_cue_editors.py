@@ -65,8 +65,10 @@ def test_slice_editor_aggiunge_ordina_e_infinito():
     editor.table.item(0, 0).setText("7")
     editor.add_slice()
     editor.table.item(1, 0).setText("3")
-    editor.table.item(1, 1).setText("0")
+    editor.table.item(1, 1).setText("∞")
     assert cue.params["slices"] == [{"time": 3.0, "play_count": "inf"}, {"time": 7.0, "play_count": 1}]
+    editor.table.item(1, 1).setText("0")
+    assert cue.params["slices"][0] == {"time": 3.0, "play_count": 0}
     editor.table.setCurrentCell(0, 0)
     editor.remove_selected()
     assert len(cue.params["slices"]) == 1
@@ -374,3 +376,67 @@ def test_audio_effects_editor_aggiunge_modifica_e_sposta():
         set_parameter(new_effect("builtin"), "name", "Inesistente")
     with pytest.raises(ValueError):
         set_parameter(new_effect("builtin"), "parameters", "[1]")
+
+
+def test_waveform_trascinamento_marker_aggiorna_il_cue(tmp_path):
+    import numpy
+    import soundfile
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from showsuite.ui.cue_editors import SliceEditor
+    path = tmp_path / "w.wav"
+    soundfile.write(str(path), numpy.sin(numpy.linspace(0, 400, 48000 * 10)).astype("float32"), 48000)
+    workspace, cue = make_cue()
+    cue.params["file_target"] = str(path)
+    cue.params["media_duration"] = 10.0
+    editor = SliceEditor()
+    editor.resize(500, 300)
+    editor.load(cue)
+    view = editor.waveform
+    view.resize(500, 90)
+    assert view.peaks is not None and abs(view.duration - 10.0) < 0.01
+    assert view.end_time == 10.0
+    editor.table.setRowCount(0)
+    editor._slice_added_on_waveform(4.0)
+    assert cue.params["slices"] == [{"time": 4.0, "play_count": 1}]
+    assert view.slice_times == [4.0]
+    view._dragging = ("slice", 0)
+    view.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, QPointF(350, 10), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    assert abs(cue.params["slices"][0]["time"] - 7.0) < 0.05
+    view._dragging = ("end", 0)
+    view.mouseMoveEvent(QMouseEvent(QMouseEvent.MouseMove, QPointF(250, 10), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+    assert abs(cue.params["end_time"] - 5.0) < 0.05
+    editor._slice_removed_on_waveform(0)
+    assert cue.params["slices"] == []
+
+
+def test_inspector_mostra_io_per_mic_video_camera_e_audio_per_video_e_mic():
+    from showsuite.cue.model import TYPE_CAMERA, TYPE_MIC, TYPE_VIDEO
+    from showsuite.ui.cue_window import Inspector
+    workspace = Workspace("T")
+    inspector = Inspector(workspace)
+    expected = {TYPE_MIC: ["I/O", "Livelli", "Effetti audio"],
+                TYPE_VIDEO: ["I/O", "Livelli", "Slice", "Envelope", "Effetti audio", "Geometry", "Effetti video"],
+                TYPE_CAMERA: ["I/O", "Geometry", "Effetti video"]}
+    for cue_type, titles in expected.items():
+        cue = workspace.new_cue(cue_type)
+        inspector.load(cue)
+        shown = [inspector.tabs.tabText(index) for index in range(3, inspector.tabs.count())]
+        assert shown == titles, cue_type
+
+
+def test_io_editor_scrive_patch_e_canali_del_mic():
+    from showsuite.cue.model import TYPE_MIC
+    from showsuite.ui.cue_window import Inspector
+    workspace = Workspace("T")
+    workspace.patches["audio_input"] = [{"name": "Radio 1"}, {"name": "Radio 2"}]
+    inspector = Inspector(workspace)
+    cue = workspace.new_cue(TYPE_MIC)
+    inspector.load(cue)
+    editor = inspector.io_editor
+    assert editor.input_patch.count() == 2
+    editor.input_patch.setCurrentIndex(1)
+    editor.channels.setValue(2)
+    editor.first_input.setValue(3)
+    assert cue.params["audio_input_patch"] == 2 and cue.params["channels"] == 2 and cue.params["first_input"] == 3
+    assert editor.stage.isHidden() == True

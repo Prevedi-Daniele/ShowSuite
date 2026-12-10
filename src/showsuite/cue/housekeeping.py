@@ -104,9 +104,10 @@ class AutoSaver:
     def __init__(self, workspace):
         self.workspace = workspace
         self.dirty_since: float | None = None
+        self.override_seconds = 0.0
 
     def tick(self, now: float) -> str | None:
-        seconds = float(self.workspace.settings.get("autosave_seconds", 0))
+        seconds = float(self.override_seconds) if self.override_seconds > 0 else float(self.workspace.settings.get("autosave_seconds", 0))
         if seconds <= 0 or self.workspace.settings.get("backup_auto", True) == False or self.workspace.path == "":
             self.dirty_since = None
             return None

@@ -32,7 +32,8 @@ class ConnectDialog(QDialog):
         self.port_spin = QSpinBox()
         self.port_spin.setRange(1024, 65535)
         self.port_spin.setValue(53100)
-        self.name_edit = QLineEdit("Collaboratore")
+        from ..cue.preferences import load_preferences
+        self.name_edit = QLineEdit(load_preferences()["collaborator_name"] or "Collaboratore")
         self.found_box = QComboBox()
         self.found_box.activated.connect(self._found_chosen)
         self.search_button = QPushButton("Cerca in rete")
