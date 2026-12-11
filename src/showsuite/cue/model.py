@@ -130,7 +130,7 @@ def default_params(cue_type: str) -> dict:
                   "opacity": 1.0, "do_rate": False, "rate": 1.0, "do_translation": False, "translation": [0.0, 0.0],
                   "do_scale": False, "scale": [1.0, 1.0], "do_rotation": False, "rotation": 0.0,
                   "rotation_type": 0, "quaternion": [1.0, 0.0, 0.0, 0.0], "fx_states": {}, "live_preview": True,
-                  "targets_light": False}
+                  "targets_light": False, "light_commands": []}
     elif cue_type == TYPE_NETWORK:
         params = {"network_patch": 1, "message_kind": "osc", "message": "", "fade_type": 0, "number_type": 1,
                   "fade_from": 0.0, "fade_to": 1.0, "fps": 30, "path_width": 100, "path_height": 100, "path": [],

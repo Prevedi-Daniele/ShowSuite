@@ -76,3 +76,53 @@ def test_active_cues_ordine_di_avvio_e_cart_troppo_piccolo():
     assert "troppo piccolo" in runtime.broken_reason(cart)
     workspace.set_cart_size(cart, 20, 20)
     assert cart.params["rows"] == 15 and cart.params["columns"] == 15
+
+
+def test_avvisi_flaggati_non_bloccanti_e_nascondere():
+    from PySide6.QtWidgets import QApplication
+    from showsuite.cue.model import TYPE_CAMERA, TYPE_MIC, TYPE_WAIT
+    from showsuite.ui.cue_active import WarningsWindow, warning_rows
+    QApplication.instance() or QApplication([])
+    workspace = Workspace("W")
+    flagged = workspace.new_cue(TYPE_WAIT)
+    flagged.flagged = True
+    mic = workspace.new_cue(TYPE_MIC)
+    effect_cue = workspace.new_cue(TYPE_WAIT)
+    effect_cue.params["audio_fx"] = [{"type": "plugin", "path": "/non/esiste.vst3", "enabled": True}]
+    runtime = Runtime(workspace, ManualClock())
+    kinds = sorted((row["kind"], row["reason"]) for row in warning_rows(runtime))
+    assert ("flagged", "cue con flag") in kinds
+    assert any(kind == "soft" and "ingresso" in reason for kind, reason in kinds)
+    assert any(kind == "soft" and "plugin audio mancante" in reason for kind, reason in kinds)
+    window = WarningsWindow(runtime)
+    count = window.table.rowCount()
+    window.table.selectRow(0)
+    window.toggle_hidden_selected()
+    assert window.table.rowCount() == count - 1
+    window.show_hidden.setChecked(True)
+    assert window.table.rowCount() == count and "(nascosto)" in window.table.item(0, 3).text()
+    requested = []
+    window.inspect_requested.connect(requested.append)
+    window.table.selectRow(0)
+    window.inspect_selected()
+    assert len(requested) == 1
+
+
+def test_mic_con_patch_ingresso_insufficiente_e_audio_illeggibile_sono_rotti(tmp_path):
+    from showsuite.cue.model import TYPE_AUDIO, TYPE_MIC
+    workspace = Workspace("W")
+    workspace.patches["audio_input"] = [{"name": "R", "device": "Scheda", "first_channel": 1, "channels": 2}]
+    mic = workspace.new_cue(TYPE_MIC)
+    runtime = Runtime(workspace, ManualClock())
+    assert runtime.broken_reason(mic) == ""
+    mic.params["audio_input_patch"] = 3
+    assert "patch d'ingresso" in runtime.broken_reason(mic)
+    mic.params["audio_input_patch"] = 1
+    mic.params["channels"] = 3
+    assert "abbastanza canali" in runtime.broken_reason(mic)
+    bad = tmp_path / "x.wav"
+    bad.write_bytes(b"niente")
+    audio = workspace.new_cue(TYPE_AUDIO)
+    audio.params["file_target"] = str(bad)
+    runtime.check_files = True
+    assert "non leggibile" in runtime.broken_reason(audio)

@@ -230,6 +230,7 @@ class VideoCompositor(ActionHandler):
         self.sources: dict[str, MediaSource] = {}
         self.perspective_distance = perspective_distance
         self.rendered_stages: set = set()
+        self.last_route_frames: dict = {}
         self.metrics: dict[int, dict] = {}
         self.mask_cache: dict = {}
 
@@ -468,6 +469,49 @@ class VideoCompositor(ActionHandler):
         else:
             image[-size:, :, :3] = (image[-size:, :, :3] * ramp[::-1][:, None, None]).astype(np.uint8)
 
+    @staticmethod
+    def apply_route_output(frame: np.ndarray, route: dict) -> np.ndarray:
+        """Rotazione (0/90/180/270), retroproiezione (specchio) e adattamento alla dimensione della route.
+        scaling_mode: 0 Center (nessun ridimensionamento, ritaglio o bordi neri), 1 Fit, 2 Stretch, 3 Fill."""
+        rotation = int(route.get("rotation", 0)) % 360
+        if rotation in (90, 180, 270):
+            frame = np.rot90(frame, k=-(rotation // 90))
+        if bool(route.get("rear", False)) == True:
+            frame = frame[:, ::-1]
+        width = int(route.get("width", 0))
+        height = int(route.get("height", 0))
+        if width <= 0 or height <= 0 or (frame.shape[1] == width and frame.shape[0] == height):
+            return np.ascontiguousarray(frame)
+        mode = int(route.get("scaling_mode", 0))
+        source_height, source_width = frame.shape[:2]
+        canvas = np.zeros((height, width, 4), dtype=np.uint8)
+        canvas[:, :, 3] = 255
+        if mode == 2:
+            return cv2.resize(np.ascontiguousarray(frame), (width, height), interpolation=cv2.INTER_LINEAR)
+        if mode == 1:
+            factor = min(width / source_width, height / source_height)
+        elif mode == 3:
+            factor = max(width / source_width, height / source_height)
+        else:
+            factor = 1.0
+        if factor != 1.0:
+            frame = cv2.resize(np.ascontiguousarray(frame), (max(1, int(round(source_width * factor))),
+                                                              max(1, int(round(source_height * factor)))),
+                               interpolation=cv2.INTER_LINEAR)
+        scaled_height, scaled_width = frame.shape[:2]
+        left = (width - scaled_width) // 2
+        top = (height - scaled_height) // 2
+        source_left = max(0, -left)
+        source_top = max(0, -top)
+        target_left = max(0, left)
+        target_top = max(0, top)
+        copy_width = min(scaled_width - source_left, width - target_left)
+        copy_height = min(scaled_height - source_top, height - target_top)
+        if copy_width > 0 and copy_height > 0:
+            canvas[target_top:target_top + copy_height, target_left:target_left + copy_width] = \
+                frame[source_top:source_top + copy_height, source_left:source_left + copy_width]
+        return canvas
+
     def render_routes(self) -> dict[str, np.ndarray]:
         """Compone ogni stage una volta e invia ogni route al suo sink. Restituisce {route: frame}."""
         workspace = self.runtime.workspace
@@ -484,6 +528,8 @@ class VideoCompositor(ActionHandler):
                 frame = stage_cache[number]
             else:
                 frame = self.render_region(stage_cache[number], region)
+            frame = self.apply_route_output(frame, route)
             result[route["name"]] = frame
             self.sink.send(route["name"], frame)
+        self.last_route_frames = result
         return result

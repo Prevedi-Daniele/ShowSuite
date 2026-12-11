@@ -23,7 +23,11 @@ PATCH_KINDS = [
     ("video_stage", "Stage video", [("name", "Nome", str, "Stage"), ("width", "Larghezza", int, 1920),
                                     ("height", "Altezza", int, 1080), ("regions", "Regioni (JSON)", list, [])]),
     ("video_route", "Route video", [("name", "Nome", str, "Uscita"), ("stage", "Stage (n.)", int, 1),
-                                    ("region", "Regione", str, ""), ("output", "Uscita (vuoto / ndi)", str, "")]),
+                                    ("region", "Regione", str, ""), ("output", "Uscita (vuoto / ndi / screen:N)", str, ""),
+                                    ("width", "Larghezza (0 = auto)", int, 0), ("height", "Altezza (0 = auto)", int, 0),
+                                    ("rotation", "Rotazione (0/90/180/270)", int, 0),
+                                    ("scaling_mode", "Scala (0 Center 1 Fit 2 Stretch 3 Fill)", int, 0),
+                                    ("rear", "Retroproiezione", bool, False)]),
     ("video_input", "Ingressi video", [("name", "Nome", str, "Ingresso"), ("kind", "Tipo (camera / ndi)", str, "camera"),
                                        ("source", "Sorgente NDI", str, "")]),
 ]
@@ -105,6 +109,8 @@ class PatchDialog(QDialog):
                     try:
                         if kind is int:
                             entry[field] = int(text)
+                        elif kind is bool:
+                            entry[field] = text.strip().lower() in ("1", "true", "si", "sì", "yes", "vero")
                         elif kind is list:
                             entry[field] = json.loads(text) if text.strip() != "" else []
                         else:

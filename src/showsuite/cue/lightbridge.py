@@ -1,45 +1,47 @@
 """Integrazione Cue <-> Light: il Light cue pilota la sezione Light (in locale o via OSC).
 
-Linguaggio comandi (una riga per comando, nel parametro `commands` del Light cue):
-    cue <nome|numero>            avvia un cue Live di Light          (release <nome> lo rilascia)
-    <fixture>.<canale> <0-100>   imposta un canale (fade sulla durata del cue)
-    <fixture> <0-100>            come sopra sul canale Dimmer/Intensity
-    master|bpm|blackout|freeze|blind <0-100>
-    osc /indirizzo [argomenti]   messaggio OSC grezzo verso Light (solo bridge locale e remoto)
-Non è la sintassi testuale di QLab (che dipende dal Light dashboard di macOS): è un linguaggio equivalente."""
+Il linguaggio dei comandi (una riga per comando nel parametro `commands`) e' descritto in `lightlang.py`:
+sintassi QLab `10 = 53`, `Par 1.Red = 100`, intervalli, elenchi, gruppi, `pass`, `home`, `cue A` e le vecchie forme."""
 from __future__ import annotations
-
-import shlex
 
 from . import curves
 from .engine import ActionHandler, CueState, Runtime
 from .model import TYPE_LIGHT
-from .osc import parse_plain_text
+from .lightlang import parse_commands, parse_all
 
-PLAIN_ACTIONS = ("master", "bpm", "blackout", "freeze", "blind")
 DIMMER_NAMES = ("dimmer", "intensity")
 
 
 def parse_command(line: str) -> dict:
-    tokens = shlex.split(line.strip())
-    if len(tokens) == 0:
-        raise ValueError("comando vuoto")
-    head = tokens[0].lower()
-    if head in ("cue", "go", "release") and len(tokens) >= 2:
-        return {"kind": "cue", "name": " ".join(tokens[1:]), "on": head != "release"}
-    if head in PLAIN_ACTIONS and len(tokens) == 2:
-        return {"kind": "plain", "action": head, "value": float(tokens[1]) / 100.0}
-    if head == "osc" and len(tokens) >= 2:
-        address, arguments = parse_plain_text(" ".join(tokens[1:]))
-        return {"kind": "osc", "address": address, "arguments": arguments}
-    if len(tokens) >= 2:
-        target = " ".join(tokens[:-1])
-        value = float(tokens[-1].rstrip("%"))
-        fixture, dot, channel = target.rpartition(".")
-        if dot == "":
-            fixture, channel = target, ""
-        return {"kind": "fixture", "fixture": fixture, "channel": channel, "value": value / 100.0}
-    raise ValueError("comando non valido: " + line)
+    """Primo comando di una riga (compatibilita'): vedi lightlang.parse_commands per l'espansione completa."""
+    return parse_commands(line)[0]
+
+
+def pulled_value(runtime: Runtime, command: dict):
+    """Valore (0-1) che `command` prende dal Light cue indicato in `source_cue` (con il moltiplicatore); None se non c'e'."""
+    source = runtime.workspace.find_by_number(command["source_cue"])
+    if source is None or source.cue_type != TYPE_LIGHT:
+        return None
+    try:
+        commands = parse_all(source.params.get("commands", []))
+    except ValueError:
+        return None
+    for candidate in commands:
+        if candidate["kind"] == "fixture" and candidate["fixture"] == command["fixture"] \
+                and candidate["channel"].lower() == command["channel"].lower() and candidate["mode"] == "value":
+            return max(0.0, min(1.0, candidate["value"] * command["factor"]))
+    return None
+
+
+def run_light_fade(bridge, runtime: Runtime, state: CueState, position: float) -> None:
+    """Fade cue con `targets_light`: porta gli strumenti dei comandi `light_commands` del Fade al loro valore (stesse regole del Light cue)."""
+    if getattr(state, "light_fade_commands", None) is None:
+        commands = LightHandler(bridge).resolve_commands(runtime, state.cue.params.get("light_commands", []))
+        state.light_fade_commands = [command for command in commands if command["kind"] == "fixture"]
+        state.light_fade_begin = {index: bridge.current_value(command) for index, command in enumerate(state.light_fade_commands)}
+    curve = state.cue.params.get("curve")
+    for index, command in enumerate(state.light_fade_commands):
+        bridge.apply(command, curves.interpolate(state.light_fade_begin[index], command["value"], position, curve))
 
 
 class LocalLightBridge:
@@ -47,6 +49,61 @@ class LocalLightBridge:
 
     def __init__(self, runner):
         self.runner = runner
+
+    def _project(self):
+        return self.runner.engine.project
+
+    def _fixture_names(self, name: str) -> list:
+        """Strumenti indicati da un nome: un gruppo del progetto, `all` o un singolo strumento."""
+        project = self._project()
+        lowered = name.strip().lower()
+        for group in getattr(project, "groups", []):
+            if group.name.lower() == lowered:
+                return list(group.fixtures)
+        if lowered == "all":
+            return [fixture.name for fixture in project.patch.fixtures]
+        return [name]
+
+    def _has_channel(self, fixture: str, channel: str) -> bool:
+        try:
+            fx = self._project().patch.find(fixture)
+        except Exception:
+            return False
+        if channel == "":
+            return len(fx.profile.channels) > 0
+        return any(candidate.name.lower() == channel.lower() for candidate in fx.profile.channels)
+
+    def expand(self, command: dict) -> list:
+        """Espande gruppi e `all`; gli strumenti senza il parametro sono ignorati se il comando e' multiplo, altrimenti e' un errore."""
+        if command["kind"] != "fixture":
+            return [command]
+        names = self._fixture_names(command["fixture"])
+        multiple = len(names) > 1 or command["fixture"].strip().lower() == "all" or command.get("lenient", False) == True \
+            or names != [command["fixture"]]
+        result = []
+        for name in names:
+            if self._has_channel(name, command["channel"]) == True:
+                entry = dict(command)
+                entry["fixture"] = name
+                result.append(entry)
+            elif multiple == False:
+                try:
+                    self._project().patch.find(name)
+                except Exception:
+                    raise ValueError("strumento sconosciuto: " + name)
+                raise ValueError("canale sconosciuto: " + command["channel"])
+        return result
+
+    def fade_light(self, runtime: Runtime, state: CueState, position: float) -> None:
+        run_light_fade(self, runtime, state, position)
+
+    def home_value(self, command: dict) -> float:
+        name = self._channel_name(command["fixture"], command["channel"])
+        fx = self._project().patch.find(command["fixture"])
+        for candidate in fx.profile.channels:
+            if candidate.name == name:
+                return float(candidate.default) / 255.0
+        return 0.0
 
     def _channel_name(self, fixture: str, channel: str) -> str:
         fx = self.runner.engine.project.patch.find(fixture)
@@ -71,9 +128,13 @@ class LocalLightBridge:
         elif kind == "plain":
             self.runner.run(command["action"], {}, command["value"])
         elif kind == "fixture":
+            if command.get("mode", "value") == "pass":
+                return
             name = self._channel_name(command["fixture"], command["channel"])
-            self.runner.run("fixture", {"fixture": command["fixture"], "channel": name},
-                            command["value"] if value is None else value)
+            level = value if value is not None else command["value"]
+            if level is None:
+                level = self.home_value(command)
+            self.runner.run("fixture", {"fixture": command["fixture"], "channel": name}, level)
         elif kind == "osc":
             from ..light.control.osc import dispatch
             dispatch(self.runner, command["address"], command["arguments"])
@@ -88,7 +149,9 @@ class LocalLightBridge:
             fixture, dot, channel = target.rpartition(".")
             if dot == "":
                 fixture, channel = target, ""
-            self.apply({"kind": "fixture", "fixture": fixture, "channel": channel, "value": value / 100.0})
+            for command in self.expand({"kind": "fixture", "fixture": fixture, "channel": channel, "value": value / 100.0,
+                                        "mode": "value", "source_cue": "", "factor": 1.0, "lenient": False}):
+                self.apply(command)
             return "ok"
         raise ValueError("comando dashboard non supportato: " + "/".join(path))
 
@@ -101,6 +164,15 @@ class RemoteLightBridge:
         self.network_patch = network_patch
         self.known: dict = {}
 
+    def expand(self, command: dict) -> list:
+        return [command]
+
+    def home_value(self, command: dict) -> float:
+        return 0.0
+
+    def fade_light(self, runtime: Runtime, state: CueState, position: float) -> None:
+        run_light_fade(self, runtime, state, position)
+
     def current_value(self, command: dict) -> float:
         return self.known.get((command["fixture"], command["channel"]), 0.0)
 
@@ -112,7 +184,11 @@ class RemoteLightBridge:
         elif kind == "plain":
             address, arguments = "/" + command["action"], [command["value"]]
         elif kind == "fixture":
-            level = command["value"] if value is None else value
+            if command.get("mode", "value") == "pass":
+                return
+            level = value if value is not None else command["value"]
+            if level is None:
+                level = self.home_value(command)
             self.known[(command["fixture"], command["channel"])] = level
             channel = command["channel"] or "Dimmer"
             address, arguments = "/fixture/%s/%s" % (command["fixture"], channel), [level]
@@ -134,9 +210,7 @@ class LightHandler(ActionHandler):
             state.light_commands = []
             state.light_begin = {}
             return
-        commands = []
-        for line in state.cue.params.get("commands", []):
-            commands.append(parse_command(line))
+        commands = self.resolve_commands(runtime, state.cue.params.get("commands", []))
         state.light_commands = commands
         state.light_begin = {}
         for index, command in enumerate(commands):
@@ -147,6 +221,32 @@ class LightHandler(ActionHandler):
         if state.action_duration <= 0:
             return
         self.update(runtime, state)
+
+    def resolve_commands(self, runtime: Runtime, lines: list) -> list:
+        """Interpreta le righe, espande gruppi/intervalli e risolve home e `cue N`; gli strumenti `pass` sono scartati.
+        Una riga non valida annulla tutto il cue (evento `light_invalid`)."""
+        try:
+            parsed = parse_all(lines)
+            expanded = []
+            for command in parsed:
+                expanded.extend(self.bridge.expand(command) if hasattr(self.bridge, "expand") else [command])
+        except ValueError as error:
+            runtime.emit("light_invalid", None, {"reason": str(error)})
+            return []
+        resolved = []
+        for command in expanded:
+            if command["kind"] == "fixture":
+                if command["mode"] == "pass":
+                    continue
+                if command["mode"] == "home":
+                    command = dict(command, value=self.bridge.home_value(command), mode="value")
+                elif command["mode"] == "pull":
+                    value = pulled_value(runtime, command)
+                    if value is None:
+                        continue
+                    command = dict(command, value=value, mode="value")
+            resolved.append(command)
+        return resolved
 
     def update(self, runtime: Runtime, state: CueState) -> None:
         if state.action_duration <= 0:

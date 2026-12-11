@@ -139,6 +139,9 @@ class Inspector(QWidget):
         self.media_editors = {"Livelli": LevelsEditor(workspace), "Slice": SliceEditor(),
                               "Envelope": EnvelopeEditor(), "Oggetti": ObjectsEditor(workspace),
                               "Effetti audio": AudioEffectsEditor()}
+        from .cue_light_editor import LightCommandsEditor
+        self.light_editor = LightCommandsEditor()
+        self.light_editor.changed.connect(self._touch)
         self.io_editor = IoEditor(lambda: self.workspace)
         self.io_editor.changed.connect(self._touch)
         # schede audio per tipo di cue (nell'ordine mostrato): Mic e Video hanno audio, Camera solo ingresso/geometria
@@ -345,6 +348,9 @@ class Inspector(QWidget):
     def _show_media_editors(self, cue: Cue) -> None:
         while self.tabs.count() > 3:
             self.tabs.removeTab(3)
+        if cue.cue_type == "light":
+            self.light_editor.load(cue)
+            self.tabs.addTab(self.light_editor, "Comandi")
         if cue.cue_type in self.audio_tabs:
             self.io_editor.load(cue)
             self.tabs.addTab(self._top_aligned(self.io_editor), "I/O")
@@ -971,6 +977,8 @@ class CueWindow(QMainWindow):
         self.tree.customContextMenuRequested.connect(self._tree_menu)
         self._editing_cue_id = ""
         self.ask_save_on_close = False
+        from .cue_video_output import ScreenOutputs
+        self.screen_outputs = ScreenOutputs()
         self.tree.model().rowsMoved.connect(self._rows_moved)
         self.cart_view = CartView(self.runtime)
         self.cart_view.cue_clicked.connect(lambda cue: self.runtime.start_cue(cue, origin="trigger"))
@@ -1229,9 +1237,20 @@ class CueWindow(QMainWindow):
         self.runtime.update()
         self.autosaver.tick(self.runtime.clock.now())
         self.services.tick()
+        self.update_screen_outputs()
         self.paint_states()
         if self.inspector.timeline_editor.isVisible() == True:
             self.inspector.timeline_editor.refresh_playhead(self.runtime)
+
+    def update_screen_outputs(self) -> None:
+        """Aggiorna le finestre a schermo intero delle route con output `screen:N`."""
+        compositor = self.services.compositor
+        if compositor is None:
+            return
+        routes = self.workspace.patches.get("video_route", [])
+        if len(self.screen_outputs.windows) == 0 and any(str(route.get("output", "")).startswith("screen") for route in routes) == False:
+            return
+        self.screen_outputs.update(routes, compositor.last_route_frames)
 
     def start_updates(self) -> None:
         self.services.start()
@@ -1283,6 +1302,7 @@ class CueWindow(QMainWindow):
         if self.confirm_save_on_close() == False or self.confirm_close_cue() == False:
             event.ignore()
             return
+        self.screen_outputs.close_all()
         if hasattr(self, "timer") == True:
             self.timer.stop()
         if hasattr(self, "services") == True:
@@ -1807,6 +1827,8 @@ class CueWindow(QMainWindow):
         existing = self.tool_windows.get(kind)
         if existing is None or existing.runtime is not self.runtime:
             existing = window_class(self.runtime)
+            if kind == "warnings":
+                existing.inspect_requested.connect(self.select_cue_by_id)
             self.tool_windows[kind] = existing
         existing.show()
         existing.raise_()

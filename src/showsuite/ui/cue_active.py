@@ -1,8 +1,8 @@
 """Finestra Active Cues e finestra Avvisi (cue broken) del workspace Cue."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
 from ..cue.engine import Runtime
@@ -37,17 +37,39 @@ def active_rows(runtime: Runtime) -> list[dict]:
     return rows
 
 
-def warning_rows(runtime: Runtime) -> list[dict]:
+KIND_LABELS = {"broken": "Bloccante", "soft": "Non bloccante", "flagged": "Flag", "patch": "Patch"}
+
+
+def warning_key(row: dict) -> str:
+    """Chiave stabile di un avviso (per nasconderlo): cue o patch, tipo e testo."""
+    owner = row["cue"].unique_id if row["cue"] is not None else row["name"]
+    return "%s|%s|%s" % (owner, row["kind"], row["reason"])
+
+
+def warning_rows(runtime: Runtime, include_hidden: bool = True) -> list[dict]:
+    """Avvisi del workspace: cue rotti (bloccanti), avvisi non bloccanti, cue con flag, patch audio. Quelli nascosti
+    dall'utente (settings `hidden_warnings`) si omettono se include_hidden e' falso; ogni riga ha `hidden`."""
     rows = []
     for cue in runtime.workspace.all_cues():
         reason = runtime.broken_reason(cue)
         if reason != "":
-            rows.append({"cue": cue, "number": cue.number, "name": cue.display_name(), "reason": reason})
+            rows.append({"cue": cue, "number": cue.number, "name": cue.display_name(), "reason": reason, "kind": "broken"})
+        for text in runtime.soft_warnings(cue):
+            rows.append({"cue": cue, "number": cue.number, "name": cue.display_name(), "reason": text, "kind": "soft"})
+        if cue.flagged == True:
+            rows.append({"cue": cue, "number": cue.number, "name": cue.display_name(), "reason": "cue con flag", "kind": "flagged"})
     for index in range(len(runtime.workspace.patches.get("audio", []))):
         reason = runtime.audio_patch_reason(index + 1)
         if reason != "":
             name = runtime.workspace.patches["audio"][index].get("name", "")
-            rows.append({"cue": None, "number": "", "name": "Patch audio %d %s" % (index + 1, name), "reason": reason})
+            rows.append({"cue": None, "number": "", "name": "Patch audio %d %s" % (index + 1, name), "reason": reason,
+                         "kind": "patch"})
+    hidden = set(runtime.workspace.settings.get("hidden_warnings", []))
+    for row in rows:
+        row["key"] = warning_key(row)
+        row["hidden"] = row["key"] in hidden
+    if include_hidden == False:
+        rows = [row for row in rows if row["hidden"] == False]
     return rows
 
 
@@ -114,23 +136,59 @@ class ActiveCuesWindow(QWidget):
 
 
 class WarningsWindow(QWidget):
+    inspect_requested = Signal(str)
+
     def __init__(self, runtime: Runtime):
         super().__init__()
         self.setWindowTitle("Avvisi")
         self.runtime = runtime
+        self.rows: list = []
         layout = QVBoxLayout(self)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["N.", "Nome", "Problema"])
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.show_hidden = QCheckBox("Mostra gli avvisi nascosti")
+        self.show_hidden.toggled.connect(lambda state: self.refresh())
+        layout.addWidget(self.show_hidden)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["N.", "Nome", "Tipo", "Problema"])
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.cellDoubleClicked.connect(lambda row, column: self.inspect_selected())
         layout.addWidget(self.table)
-        refresh_button = QPushButton("Aggiorna")
-        refresh_button.clicked.connect(self.refresh)
-        layout.addWidget(refresh_button)
+        buttons = QHBoxLayout()
+        for label, action in (("Mostra il cue", self.inspect_selected), ("Nascondi / mostra", self.toggle_hidden_selected),
+                              ("Aggiorna", self.refresh)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, function=action: function())
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
         self.refresh()
 
     def refresh(self) -> None:
-        rows = warning_rows(self.runtime)
-        self.table.setRowCount(len(rows))
-        for index, row in enumerate(rows):
-            for column, key in enumerate(("number", "name", "reason")):
-                self.table.setItem(index, column, QTableWidgetItem(str(row[key])))
+        self.rows = warning_rows(self.runtime, include_hidden=self.show_hidden.isChecked())
+        self.table.setRowCount(len(self.rows))
+        for index, row in enumerate(self.rows):
+            texts = (str(row["number"]), str(row["name"]), KIND_LABELS.get(row["kind"], row["kind"]),
+                     str(row["reason"]) + (" (nascosto)" if row["hidden"] else ""))
+            for column, text in enumerate(texts):
+                self.table.setItem(index, column, QTableWidgetItem(text))
+
+    def _selected_row(self):
+        index = self.table.currentRow()
+        return self.rows[index] if 0 <= index < len(self.rows) else None
+
+    def inspect_selected(self) -> None:
+        row = self._selected_row()
+        if row is not None and row["cue"] is not None:
+            self.inspect_requested.emit(row["cue"].unique_id)
+
+    def toggle_hidden_selected(self) -> None:
+        row = self._selected_row()
+        if row is None:
+            return
+        hidden = list(self.runtime.workspace.settings.get("hidden_warnings", []))
+        if row["key"] in hidden:
+            hidden.remove(row["key"])
+        else:
+            hidden.append(row["key"])
+        self.runtime.workspace.settings["hidden_warnings"] = hidden
+        self.runtime.workspace.modified = True
+        self.refresh()

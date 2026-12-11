@@ -356,6 +356,20 @@ class Runtime:
             if cue_type in (TYPE_AUDIO, TYPE_VIDEO) and self.media_duration(cue) is not None:
                 if self.make_plan(cue).is_playable() == False:
                     return "tutte le slice hanno play count 0"
+        if cue_type == TYPE_AUDIO and self.check_files == True and os.path.exists(cue.params.get("file_target", "")) \
+                and probe_media(cue.params["file_target"], TYPE_AUDIO) is None:
+            return "file audio non leggibile (formato non supportato o danneggiato)"
+        if cue_type == TYPE_MIC:
+            input_patches = self.workspace.patches.get("audio_input", [])
+            if len(input_patches) > 0:
+                number = int(cue.params.get("audio_input_patch", 1))
+                if number < 1 or number > len(input_patches):
+                    return "nessuna patch d'ingresso audio"
+                patch = input_patches[number - 1]
+                if str(patch.get("device", "x")).strip() == "":
+                    return "patch d'ingresso senza dispositivo"
+                if int(cue.params.get("first_input", 1)) - 1 + int(cue.params.get("channels", 1)) > int(patch.get("channels", 1)):
+                    return "la patch d'ingresso non ha abbastanza canali"
         if cue.has_cue_target() == True and cue_type != TYPE_TARGET:
             if self.resolve_target(cue) is None:
                 return "nessun target"
@@ -380,6 +394,11 @@ class Runtime:
                     return "il percorso richiede almeno due punti"
             elif target is not None and self.fade_parameters(cue) == []:
                 return "nessun parametro attivo"
+        if cue_type == TYPE_LIGHT:
+            from .lightlang import problems as light_problems
+            found = light_problems(cue.params.get("commands", []))
+            if len(found) > 0:
+                return "comando luce non valido: " + found[0]
         if cue_type == TYPE_SCRIPT and cue.params.get("compile_error", "") != "":
             return "errore di script"
         if cue_type == TYPE_NETWORK:
@@ -478,6 +497,27 @@ class Runtime:
             except (ValueError, OSError, IndexError, KeyError):
                 cache[path] = (stamp, False)
         return cache[path][1]
+
+    def soft_warnings(self, cue: Cue) -> list:
+        """Avvisi che non impediscono il GO (il cue parte comunque): effetto audio mancante, stage non assegnato, ingresso non definito."""
+        found = []
+        for effect in cue.params.get("audio_fx", []):
+            if effect.get("type") == "plugin" and effect.get("enabled", True) == True:
+                path = str(effect.get("path", ""))
+                if path == "" or os.path.exists(path) == False:
+                    found.append("plugin audio mancante: " + (os.path.basename(path) if path != "" else "(senza percorso)"))
+        if cue.cue_type in (TYPE_VIDEO, TYPE_TEXT, TYPE_CAMERA):
+            stages = self.workspace.patches.get("video_stage", [])
+            number = int(cue.params.get("stage", 1))
+            if len(stages) > 0 and (number < 1 or number > len(stages)):
+                found.append("stage video %d non definito" % number)
+        if cue.cue_type == TYPE_MIC and len(self.workspace.patches.get("audio_input", [])) == 0:
+            found.append("nessuna patch d'ingresso audio definita")
+        if cue.cue_type == TYPE_CAMERA:
+            patches = self.workspace.patches.get("video_input", [])
+            if len(patches) > 0 and int(cue.params.get("video_input_patch", 1)) > len(patches):
+                found.append("ingresso video non definito")
+        return found
 
     def audio_patch_reason(self, number: int) -> str:
         """Avvisi di una patch audio (manuale 5.5). Senza nessuna patch definita vale l'uscita predefinita: nessun avviso."""

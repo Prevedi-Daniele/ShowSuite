@@ -93,6 +93,7 @@ class Services:
         self.compositor = None
         self.osc_server = None
         self.midi_listener = None
+        self._rendered_video = False
         self.errors: list[str] = []
         self._install_audio_video(video_sink)
         if light_bridge is not None:
@@ -256,6 +257,11 @@ class Services:
         self.triggers.wall_clock_tick(now)
         if self.compositor is not None and self.compositor.sink is not None:
             if self._has_video_layers() == True:
+                self.compositor.render_routes()
+                self._rendered_video = True
+            elif self._rendered_video == True:
+                # ultimo giro dopo la fine dei layer: le uscite tornano nere invece di restare sull'ultimo fotogramma
+                self._rendered_video = False
                 self.compositor.render_routes()
 
     def _has_video_layers(self) -> bool:
