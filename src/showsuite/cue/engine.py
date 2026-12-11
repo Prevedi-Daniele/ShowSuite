@@ -511,6 +511,8 @@ class Runtime:
             number = int(cue.params.get("stage", 1))
             if len(stages) > 0 and (number < 1 or number > len(stages)):
                 found.append("stage video %d non definito" % number)
+        from .triggers import trigger_problems
+        found.extend(trigger_problems(cue.triggers))
         if cue.cue_type == TYPE_MIC and len(self.workspace.patches.get("audio_input", [])) == 0:
             found.append("nessuna patch d'ingresso audio definita")
         if cue.cue_type == TYPE_CAMERA:
@@ -628,12 +630,18 @@ class Runtime:
             return None
         return container.children[0]
 
+    def skip_disarmed(self, cue: Cue | None) -> Cue | None:
+        """Salta i cue disarmati con "skip if disarmed" (per il playhead)."""
+        while cue is not None and cue.armed == False and cue.params.get("skip_if_disarmed", False) == True:
+            cue = self.next_after(cue)
+        return cue
+
     def move_playhead_next(self, container: Cue | None = None) -> None:
         container = container if container is not None else self.workspace.active_list()
         current = self.playhead(container)
         if current is None:
             return
-        following = self.next_after(current)
+        following = self.skip_disarmed(self.next_after(current))
         if following is not None:
             self.set_playhead(following, container)
 
@@ -716,7 +724,7 @@ class Runtime:
         if cue.cue_type == TYPE_GROUP and cue.group_mode() == GROUP_START_FIRST_AND_ENTER and len(cue.children) > 1:
             self.set_playhead(cue.children[1], container)
         else:
-            self.set_playhead(self.next_after(last_cue), container)
+            self.set_playhead(self.skip_disarmed(self.next_after(last_cue)), container)
             if self.playhead(container) is None:
                 self.playheads[container.unique_id] = ""
         return True

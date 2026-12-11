@@ -203,17 +203,68 @@ def render_text(cue: Cue) -> np.ndarray:
     return np.asarray(image, dtype=np.uint8).copy()
 
 
+BLEND_MODES = ("normal", "add", "subtract", "multiply", "screen", "overlay", "soft_light", "hard_light", "darken",
+               "lighten", "difference", "exclusion", "color_dodge", "color_burn", "linear_burn", "linear_light",
+               "divide", "average", "negation", "hue", "saturation", "color", "luminosity", "source_atop")
+
+
+def _luminance(rgb: np.ndarray) -> np.ndarray:
+    return (rgb[..., 0:1] * 0.3 + rgb[..., 1:2] * 0.59 + rgb[..., 2:3] * 0.11)
+
+
+def blend_colors(dest: np.ndarray, src: np.ndarray, mode: str) -> np.ndarray:
+    """Colore risultante per un modo di fusione (valori 0..1, dest = sotto, src = sopra)."""
+    epsilon = 1e-6
+    if mode == "add":
+        return np.clip(dest + src, 0, 1)
+    if mode == "subtract":
+        return np.clip(dest - src, 0, 1)
+    if mode == "multiply":
+        return dest * src
+    if mode == "screen":
+        return 1 - (1 - dest) * (1 - src)
+    if mode == "overlay":
+        return np.where(dest < 0.5, 2 * dest * src, 1 - 2 * (1 - dest) * (1 - src))
+    if mode == "hard_light":
+        return np.where(src < 0.5, 2 * dest * src, 1 - 2 * (1 - dest) * (1 - src))
+    if mode == "soft_light":
+        return (1 - 2 * src) * dest * dest + 2 * src * dest
+    if mode == "darken":
+        return np.minimum(dest, src)
+    if mode == "lighten":
+        return np.maximum(dest, src)
+    if mode == "difference":
+        return np.abs(dest - src)
+    if mode == "exclusion":
+        return dest + src - 2 * dest * src
+    if mode == "color_dodge":
+        return np.clip(dest / np.maximum(1 - src, epsilon), 0, 1)
+    if mode == "color_burn":
+        return 1 - np.clip((1 - dest) / np.maximum(src, epsilon), 0, 1)
+    if mode == "linear_burn":
+        return np.clip(dest + src - 1, 0, 1)
+    if mode == "linear_light":
+        return np.clip(dest + 2 * src - 1, 0, 1)
+    if mode == "divide":
+        return np.clip(dest / np.maximum(src, epsilon), 0, 1)
+    if mode == "average":
+        return (dest + src) / 2
+    if mode == "negation":
+        return 1 - np.abs(1 - dest - src)
+    if mode == "luminosity":
+        return np.clip(src * 0 + dest + (_luminance(src) - _luminance(dest)), 0, 1)
+    if mode == "color":
+        return np.clip(src + (_luminance(dest) - _luminance(src)), 0, 1)
+    if mode == "hue" or mode == "saturation":
+        # approssimazione: tinta/saturazione dal sopra, luminanza dal sotto
+        return np.clip(src + (_luminance(dest) - _luminance(src)), 0, 1)
+    return src
+
+
 def blend(destination: np.ndarray, source_rgb: np.ndarray, alpha: np.ndarray, mode: str) -> np.ndarray:
     dest_rgb = destination[..., :3].astype(np.float32) / 255.0
     src = source_rgb.astype(np.float32) / 255.0
-    if mode == "add":
-        mixed = np.clip(dest_rgb + src, 0, 1)
-    elif mode == "multiply":
-        mixed = dest_rgb * src
-    elif mode == "screen":
-        mixed = 1 - (1 - dest_rgb) * (1 - src)
-    else:
-        mixed = src
+    mixed = blend_colors(dest_rgb, src, mode)
     weight = alpha[..., None]
     out_rgb = dest_rgb * (1 - weight) + mixed * weight
     out_alpha = np.clip(destination[..., 3:4] / 255.0 + weight * (1 - destination[..., 3:4] / 255.0), 0, 1)

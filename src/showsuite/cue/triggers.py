@@ -46,6 +46,37 @@ def match_midi_trigger(trigger: dict, data: bytes) -> bool:
     return match_byte(trigger.get("byte1", "any"), data[1]) and match_byte(trigger.get("byte2", "any"), byte2)
 
 
+def trigger_problems(triggers: dict) -> list:
+    """Problemi dei trigger di un cue (valori che non scatterebbero mai)."""
+    found = []
+    midi = triggers.get("midi")
+    if midi:
+        if midi.get("status", "note_on") not in VOICE_NAMES:
+            found.append("trigger MIDI: tipo di messaggio sconosciuto")
+        if not 0 <= int(midi.get("channel", 0)) <= 16:
+            found.append("trigger MIDI: canale fuori da 0-16")
+        for key in ("byte1", "byte2"):
+            try:
+                match_byte(midi.get(key, "any"), 0)
+            except ValueError:
+                found.append("trigger MIDI: valore non valido in " + key)
+    wall = triggers.get("wall_clock")
+    if wall:
+        try:
+            parts = [int(item) for item in str(wall.get("time", "")).split(":")]
+            if len(parts) < 2 or not 0 <= parts[0] <= 23 or not 0 <= parts[1] <= 59:
+                raise ValueError("ora")
+        except ValueError:
+            found.append("trigger wall clock: ora non valida")
+    timecode = triggers.get("timecode")
+    if timecode:
+        try:
+            parse_timecode_text(str(timecode.get("time", "")))
+        except (ValueError, IndexError):
+            found.append("trigger timecode: tempo non valido")
+    return found
+
+
 def trigger_moment(trigger: dict, format_index: int) -> float:
     """Istante del trigger timecode: `h:m:s:frame` oppure, con `real_time`, `h:m:s:millisecondi`."""
     hours, minutes, seconds, last = parse_timecode_text(str(trigger.get("time", "0:0:0:0")))

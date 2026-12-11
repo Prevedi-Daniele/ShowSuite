@@ -23,8 +23,19 @@ def db_to_gain(value: float) -> float:
     return 10.0 ** (value / 20.0)
 
 
-def envelope_value(points: list, time_value: float) -> float:
-    """Envelope integrato: lista di [secondi, dB] interpolata linearmente in dB. Vuota = 0 dB."""
+def shape_fraction(fraction: float, curve: str) -> float:
+    """Forma della frazione 0..1 fra due punti dell'envelope: linear (e custom), s_curve, ease_in, ease_out."""
+    if curve == "s_curve":
+        return fraction * fraction * (3.0 - 2.0 * fraction)
+    if curve == "ease_in":
+        return fraction * fraction
+    if curve == "ease_out":
+        return 1.0 - (1.0 - fraction) * (1.0 - fraction)
+    return fraction
+
+
+def envelope_value(points: list, time_value: float, curve: str = "linear") -> float:
+    """Envelope integrato: lista di [secondi, dB] interpolata fra i punti (default lineare in dB). Vuota = 0 dB."""
     if len(points) == 0:
         return 0.0
     ordered = sorted(points, key=lambda item: item[0])
@@ -35,7 +46,7 @@ def envelope_value(points: list, time_value: float) -> float:
         if left[0] <= time_value <= right[0]:
             if right[0] == left[0]:
                 return float(right[1])
-            fraction = (time_value - left[0]) / (right[0] - left[0])
+            fraction = shape_fraction((time_value - left[0]) / (right[0] - left[0]), curve)
             return float(left[1]) + (float(right[1]) - float(left[1])) * fraction
     return float(ordered[-1][1])
 
@@ -281,6 +292,15 @@ class AudioMixer(ActionHandler):
             if number in muted or (len(soloed) > 0 and number not in soloed):
                 output[:, channel] = 0.0
 
+    def _locked_envelope_points(self, voice: Voice, points: list) -> list:
+        """Envelope agganciato al cue: i tempi dei punti sono riscalati sulla durata effettiva dell'azione."""
+        last_time = max(float(item[0]) for item in points)
+        duration = self.runtime.media_duration(voice.state.cue)
+        if duration is None or duration <= 0 or last_time <= 0:
+            return points
+        factor = float(duration) / last_time
+        return [[float(item[0]) * factor, item[1]] for item in points]
+
     def _render_voice(self, voice: Voice, frames: int):
         cue = voice.state.cue
         times = voice.time + np.arange(frames) / self.sample_rate
@@ -309,7 +329,11 @@ class AudioMixer(ActionHandler):
         envelope = 1.0
         integrated = self.runtime.get_param(cue, "integrated_fade", {"enabled": False, "points": []})
         if integrated.get("enabled", False) == True and len(integrated.get("points", [])) > 0:
-            gains = np.array([db_to_gain(envelope_value(integrated["points"], value)) for value in times],
+            points = integrated["points"]
+            if integrated.get("lock_to_cue", False) == True:
+                points = self._locked_envelope_points(voice, points)
+            curve_name = str(integrated.get("curve", "linear"))
+            gains = np.array([db_to_gain(envelope_value(points, value, curve_name)) for value in times],
                              dtype=np.float32)[:, None]
         else:
             gains = np.ones((frames, 1), dtype=np.float32)
@@ -324,6 +348,9 @@ class AudioMixer(ActionHandler):
         mixed = np.einsum("fi,fio->fo", samples, matrix_curve) * gains * np.float32(factor)
         voice.matrix_previous = matrix
         mixed = self._apply_effects(voice, cue, mixed)
+        if mixed.shape[0] > 0:
+            square = np.mean(np.square(mixed.astype(np.float64)), axis=0)
+            voice.state.live_levels = [float(10.0 * math.log10(value)) if value > 1e-20 else -200.0 for value in square]
         return mixed.astype(np.float32)
 
     # --- uscita LTC su scheda audio (cue Timecode di tipo LTC) ---

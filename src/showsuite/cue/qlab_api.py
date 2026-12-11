@@ -1230,9 +1230,18 @@ class QLabApi:
             self.notify_workspace_changed(runtime)
             return {"status": "ok", "data": "ok", "discrete": True}
         if head == "move":
+            if len(tail) > 0:
+                # forma del manuale: /move/{cue_id} indice [id del gruppo]
+                arguments = [tail[0]] + list(arguments)
+            if len(arguments) < 2:
+                raise ApiError("argomenti mancanti")
             cue = workspace.find_by_id(str(arguments[0]))
+            if cue is None or cue.parent is None:
+                raise ApiError("cue non trovato")
             index = to_int(arguments[1])
             parent = workspace.find_by_id(str(arguments[2])) if len(arguments) > 2 else cue.parent
+            if parent is None:
+                raise ApiError("gruppo non trovato")
             workspace.move_cue(cue, parent, index)
             self.notify_workspace_changed(runtime)
             return {"status": "ok", "data": "ok", "discrete": True}

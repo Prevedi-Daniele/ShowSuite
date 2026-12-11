@@ -121,14 +121,32 @@ def read_or_write(api, runtime, cue, name: str, rest: list, arguments: list):
             return [int(stage["width"]), int(stage["height"])], False
         return stage.get("name", ""), False
     if name in LEVEL_NAMES:
+        CURRENT_RUNTIME[0] = runtime
         return _level_property(cue, name, rest, arguments)
     return _other(api, runtime, cue, name, rest, arguments)
+
+
+CURRENT_RUNTIME = [None]
+
+
+def api_runtime_state(cue):
+    runtime = CURRENT_RUNTIME[0]
+    if runtime is None:
+        return None
+    return runtime.states.get(cue.unique_id)
 
 
 def _level_property(cue, name: str, rest: list, arguments: list):
     writing = len(arguments) > 0
     if name in ("liveAverageLevel", "liveAverageObjectLevel", "liveAverageObjectIDLevel"):
-        return -200.0, False
+        state = api_runtime_state(cue)
+        levels = getattr(state, "live_levels", []) if state is not None else []
+        if len(levels) == 0:
+            return -200.0, False
+        if len(rest) > 0:
+            index = int(rest[-1]) - 1
+            return (levels[index] if 0 <= index < len(levels) else -200.0), False
+        return max(levels), False
     if name == "gang":
         gangs = cue.params.setdefault("gang", {})
         if len(rest) != 2:
