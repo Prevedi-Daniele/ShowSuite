@@ -210,6 +210,8 @@ class LightHandler(ActionHandler):
             state.light_commands = []
             state.light_begin = {}
             return
+        if state.cue.params.get("collate_previous", False) == True:
+            self.collate_previous(runtime, state.cue)
         commands = self.resolve_commands(runtime, state.cue.params.get("commands", []))
         state.light_commands = commands
         state.light_begin = {}
@@ -221,6 +223,15 @@ class LightHandler(ActionHandler):
         if state.action_duration <= 0:
             return
         self.update(runtime, state)
+
+    def collate_previous(self, runtime: Runtime, cue) -> None:
+        """"Collate": prima del cue applica, nell'ordine, lo stato finale dei Light cue che lo precedono nella lista."""
+        for other in runtime.workspace.all_cues():
+            if other.unique_id == cue.unique_id:
+                break
+            if other.cue_type == cue.cue_type:
+                for command in self.resolve_commands(runtime, other.params.get("commands", [])):
+                    self.bridge.apply(command)
 
     def resolve_commands(self, runtime: Runtime, lines: list) -> list:
         """Interpreta le righe, espande gruppi/intervalli e risolve home e `cue N`; gli strumenti `pass` sono scartati.

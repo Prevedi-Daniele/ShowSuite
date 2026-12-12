@@ -325,3 +325,8 @@ Tutti e 10 affrontati, 635 test. Cio' che e' provato e cio' che no, punto per pu
 ## Voci medie, blocco A (2026-12-11)
 Fatti (647 test): modi di fusione video da 4 a 24 (alcuni approssimati: hue/saturation/color/luminosity usano una formula semplificata, non HSL esatta); envelope audio con curva (linear, s_curve, ease_in, ease_out) e "lock to cue" (tempi riscalati sulla durata del file); "Skip if disarmed" applicato al playhead (GO e "avanti"); OSC `/move/<id> indice [gruppo]` secondo il manuale; validazione trigger (MIDI, wall clock, timecode) come avvisi non bloccanti; `liveAverageLevel` ora riporta il livello RMS reale per canale di uscita (misurato solo in test con valori iniettati, non con audio vero).
 Ancora aperti: `/armed/F`, query OSC con riscalatura, matrice `i/0` e `0/j`, Fade su Patch/Map/oggetti, Text cue ricco, Audio Map Editor extra, Second Color, Collate, Timecode Status outgoing, cartella progetto, Dashboard Light completa, auto-patch luci.
+
+## Voci medie, blocco B (2026-12-12)
+Fatti: livelli matrice `i/0` (riga/ingresso) e `0/j` (colonna/uscita) applicati dal mixer; "Collate" del Light cue (applica prima gli stati finali dei Light cue precedenti nella lista; non riproduce effetti in corso ne' tracking di QLab, solo i valori).
+NON fatti, perche' non ho la sintassi esatta del manuale e non voglio indovinarla: `/armed/F` e la riscalatura nelle query OSC (`#...#`): servono i passaggi del manuale.
+Non fatto: Second Color (e' solo una striscia colore nella lista, nessun effetto funzionale).

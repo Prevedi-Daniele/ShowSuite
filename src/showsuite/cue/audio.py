@@ -199,6 +199,17 @@ class AudioMixer(ActionHandler):
                 row = int(input_index) - 1
                 if 0 <= row < file_channels and 0 <= column < self.output_channels:
                     matrix[row, column] = db_to_gain(float(levels[key]))
+        # livelli di ingresso (i/0: tutta la riga) e di uscita (0/j: tutta la colonna)
+        for key in explicit:
+            input_index, output_index = key.split("/")
+            if output_index == "0" and input_index != "0":
+                row = int(input_index) - 1
+                if 0 <= row < file_channels:
+                    matrix[row, :] = matrix[row, :] * np.float32(db_to_gain(float(levels[key])))
+            elif input_index == "0" and output_index != "0":
+                column = int(output_index) - 1
+                if 0 <= column < self.output_channels:
+                    matrix[:, column] = matrix[:, column] * np.float32(db_to_gain(float(levels[key])))
         self._apply_objects(cue, matrix, file_channels, patch_first)
         self._apply_cue_mute_solo(cue, matrix, patch_first)
         # Trim (post-fader, non automatabile): un valore per ogni uscita cue, più il trim generale
